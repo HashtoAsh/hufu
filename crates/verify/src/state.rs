@@ -105,7 +105,9 @@ mod tests {
         let verified_at = 1_000_000_000u64;
         sm.advance(verified_at).unwrap();
         assert!(sm.check_rollback(verified_at).is_ok());
-        assert!(sm.check_rollback(verified_at - CLOCK_TOLERANCE_SECS - 1).is_err());
+        assert!(sm
+            .check_rollback(verified_at - CLOCK_TOLERANCE_SECS - 1)
+            .is_err());
         fs::remove_dir_all(&dir).ok();
     }
 

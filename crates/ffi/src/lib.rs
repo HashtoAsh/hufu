@@ -3,11 +3,15 @@
 //! 通过 thread-local 错误缓冲返回人类可读错误描述。
 //! 验证器状态与公钥注册表进程级单例，由 Mutex 保护。
 
+// FFI 导出函数按 C ABI 约定接收调用方裸指针，指针有效性由 C 调用方保证，
+// 属 FFI 边界的固有设计（无法在 Rust 侧标记 unsafe）。
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
+
 mod error_buffer;
 mod globals;
 
-use lic_verify::{generate_machine_code, VerifyError};
 use lic_hwinfo::{HardwareCode, RawHardwareCode};
+use lic_verify::{generate_machine_code, VerifyError};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 
@@ -49,7 +53,11 @@ pub extern "C" fn GenerateMachineCode(out_buffer: *mut c_char, buffer_size: c_in
             };
             let bytes = cstr.as_bytes_with_nul();
             unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, out_buffer, bytes.len());
+                std::ptr::copy_nonoverlapping(
+                    bytes.as_ptr() as *const c_char,
+                    out_buffer,
+                    bytes.len(),
+                );
             }
             bytes.len() as c_int
         }

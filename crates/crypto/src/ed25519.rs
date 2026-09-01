@@ -1,8 +1,6 @@
 //! Ed25519 签名与验签。
 
-use ed25519_dalek::{
-    Signer, SigningKey, Verifier, VerifyingKey, SIGNATURE_LENGTH as ED_SIG_LEN,
-};
+use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey, SIGNATURE_LENGTH as ED_SIG_LEN};
 use rand_core::OsRng;
 use thiserror::Error;
 
@@ -97,7 +95,11 @@ pub fn sign(secret: &SecretKey, message: &[u8]) -> Signature {
 }
 
 /// 验证 `signature` 是否由对应公钥对 `message` 的合法签名。
-pub fn verify(public: &PublicKey, message: &[u8], signature: &Signature) -> Result<(), VerifyError> {
+pub fn verify(
+    public: &PublicKey,
+    message: &[u8],
+    signature: &Signature,
+) -> Result<(), VerifyError> {
     public
         .0
         .verify(message, signature)

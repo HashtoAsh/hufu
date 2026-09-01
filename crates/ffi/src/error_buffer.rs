@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 
 thread_local! {
-    static LAST_ERROR: RefCell<String> = RefCell::new(String::new());
+    static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub fn set(msg: &str) {

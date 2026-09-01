@@ -7,7 +7,7 @@
 //!   license-master verify --license <code> --mid board:disk
 //!   license-master audit
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use license_master::{MasterConfig, MasterError, MasterService};
@@ -109,23 +109,46 @@ fn run(cli: Cli) -> Result<(), MasterError> {
             let svc = MasterService::new(cfg);
             let pass = resolve_password(pass.as_deref())?;
             let pub_hex = svc.init_keys(&pass)?;
-            println!("密钥已生成并加密保存: {}", dir.join(format!("{kid}.lickey")).display());
+            println!(
+                "密钥已生成并加密保存: {}",
+                dir.join(format!("{kid}.lickey")).display()
+            );
             println!("公钥 hex（配置到客户端）: {pub_hex}");
             println!("请立即离线备份私钥文件与口令。");
             Ok(())
         }
-        Cmd::Issue { app, mid, exp, never, days, kid, dir, pass } => {
+        Cmd::Issue {
+            app,
+            mid,
+            exp,
+            never,
+            days,
+            kid,
+            dir,
+            pass,
+        } => {
             let exp = resolve_exp(exp, never, days)?;
             let cfg = make_config(&dir, &kid);
             let svc = MasterService::new(cfg);
             let pass = resolve_password(pass.as_deref())?;
             svc.unlock(&pass)?;
             let issued = svc.issue(&app, &mid, exp)?;
-            println!("签发成功 (kid={}, app={}, exp={})", issued.kid, app, exp_display(exp));
+            println!(
+                "签发成功 (kid={}, app={}, exp={})",
+                issued.kid,
+                app,
+                exp_display(exp)
+            );
             println!("激活码: {}", issued.license);
             Ok(())
         }
-        Cmd::Verify { license, mid, kid, dir, pass } => {
+        Cmd::Verify {
+            license,
+            mid,
+            kid,
+            dir,
+            pass,
+        } => {
             let cfg = make_config(&dir, &kid);
             let svc = MasterService::new(cfg);
             let pass = resolve_password(pass.as_deref())?;
@@ -154,9 +177,9 @@ fn run(cli: Cli) -> Result<(), MasterError> {
     }
 }
 
-fn make_config(dir: &PathBuf, kid: &str) -> MasterConfig {
+fn make_config(dir: &Path, kid: &str) -> MasterConfig {
     MasterConfig {
-        keys_dir: dir.clone(),
+        keys_dir: dir.to_path_buf(),
         audit_path: dir.join("audit.jsonl"),
         kid: kid.to_string(),
     }

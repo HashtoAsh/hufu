@@ -8,6 +8,7 @@ use thiserror::Error;
 
 /// 签发/验证错误。
 #[derive(Debug, Error)]
+#[allow(clippy::enum_variant_names)] // Bad* 前缀表达"错误"语义，命名清晰，保留
 pub enum LicenseError {
     #[error("signature verification failed")]
     BadSignature,
@@ -97,10 +98,7 @@ impl LicenseBuilder {
 
 impl SignedLicense {
     /// 用公钥验证签名。
-    pub fn verify_signature(
-        &self,
-        public: &lic_crypto::PublicKey,
-    ) -> Result<(), LicenseError> {
+    pub fn verify_signature(&self, public: &lic_crypto::PublicKey) -> Result<(), LicenseError> {
         let sig = signature_from_base64(&self.sig)
             .map_err(|e| LicenseError::BadSigEncoding(e.to_string()))?;
         let signing_input = signing_input(&self.license);

@@ -85,8 +85,8 @@ pub fn decrypt_private_key(blob: &[u8], password: &[u8]) -> Result<SecretKey, Ke
     nonce.copy_from_slice(nonce_bytes);
 
     let key = derive_key(password, salt).map_err(|_| KeyStoreError::WrongPassword)?;
-    let plaintext = decrypt_with_nonce(&key, &nonce, ciphertext)
-        .map_err(|_| KeyStoreError::WrongPassword)?;
+    let plaintext =
+        decrypt_with_nonce(&key, &nonce, ciphertext).map_err(|_| KeyStoreError::WrongPassword)?;
     if plaintext.len() != 32 {
         return Err(KeyStoreError::InvalidKey("bad key length".into()));
     }
@@ -184,7 +184,8 @@ pub fn load_keyfile(blob: &[u8], password: &[u8]) -> Result<(String, SecretKey),
 
 /// 解析机器硬件码紧凑字符串为 HardwareCode。
 pub fn parse_hardware_code(mid: &str) -> Result<HardwareCode, KeyStoreError> {
-    HardwareCode::from_compact(mid).ok_or_else(|| KeyStoreError::InvalidKey("bad hardware code".into()))
+    HardwareCode::from_compact(mid)
+        .ok_or_else(|| KeyStoreError::InvalidKey("bad hardware code".into()))
 }
 
 #[cfg(test)]

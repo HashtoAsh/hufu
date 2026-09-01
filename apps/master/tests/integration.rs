@@ -48,7 +48,10 @@ fn init_issue_verify_full_flow() {
 
     // 重复签发应被拦截
     let dup = svc.issue("software_a", MID, 0).unwrap_err();
-    assert!(matches!(dup, MasterError::Duplicate(_)), "重复签发应报 Duplicate");
+    assert!(
+        matches!(dup, MasterError::Duplicate(_)),
+        "重复签发应报 Duplicate"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -60,7 +63,10 @@ fn wrong_password_rejected() {
     svc.init_keys("correct-pass").unwrap();
 
     let err = svc.unlock("wrong-pass").unwrap_err();
-    assert!(matches!(err, MasterError::KeyStore(_)), "错误口令应返回 KeyStore 错误: {err}");
+    assert!(
+        matches!(err, MasterError::KeyStore(_)),
+        "错误口令应返回 KeyStore 错误: {err}"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -107,7 +113,10 @@ fn not_unlocked_rejected() {
         kid: "key_other".into(),
     });
     let err = svc2.issue("software_a", MID, 0).unwrap_err();
-    assert!(matches!(err, MasterError::NotUnlocked), "未解锁应报 NotUnlocked: {err}");
+    assert!(
+        matches!(err, MasterError::NotUnlocked),
+        "未解锁应报 NotUnlocked: {err}"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }

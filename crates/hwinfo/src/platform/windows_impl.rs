@@ -39,18 +39,15 @@ pub fn collect() -> Result<crate::RawHardwareCode, HwError> {
         }
         Err(e) => return Err(HwError::Collect(format!("COM init: {e}"))),
     };
-    let wmi = WMIConnection::new(com)
-        .map_err(|e| HwError::Collect(format!("WMI connect: {e}")))?;
+    let wmi = WMIConnection::new(com).map_err(|e| HwError::Collect(format!("WMI connect: {e}")))?;
 
-    let board =
-        query_first::<Win32BaseBoard>(&wmi, "SELECT SerialNumber FROM Win32_BaseBoard")
-            .map_err(|e| HwError::Collect(format!("Board: {e}")))?
-            .and_then(|b| b.serial_number);
+    let board = query_first::<Win32BaseBoard>(&wmi, "SELECT SerialNumber FROM Win32_BaseBoard")
+        .map_err(|e| HwError::Collect(format!("Board: {e}")))?
+        .and_then(|b| b.serial_number);
 
-    let disk =
-        query_first::<Win32DiskDrive>(&wmi, "SELECT SerialNumber FROM Win32_DiskDrive")
-            .map_err(|e| HwError::Collect(format!("Disk: {e}")))?
-            .and_then(|d| d.serial_number);
+    let disk = query_first::<Win32DiskDrive>(&wmi, "SELECT SerialNumber FROM Win32_DiskDrive")
+        .map_err(|e| HwError::Collect(format!("Disk: {e}")))?
+        .and_then(|d| d.serial_number);
 
     build_hardware_code(board, disk)
 }

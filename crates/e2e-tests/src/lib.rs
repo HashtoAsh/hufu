@@ -135,8 +135,7 @@ impl FuzzRng {
     }
 }
 
-const BASE64_CHARS: &[u8] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+/";
+const BASE64_CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+/";
 const HW_CHARS: &[u8] = b"0123456789abcdefABCDEF:;,\\\\/ \t\n";
 
 fn random_str(rng: &mut FuzzRng, charset: &[u8], max_len: usize) -> String {

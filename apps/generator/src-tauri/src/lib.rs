@@ -40,8 +40,7 @@ fn generate_and_save_keypair(
     path: String,
 ) -> Result<KeyInfo, String> {
     let gen = generate_keypair(&kid);
-    let blob = save_keyfile(&kid, &gen.secret, password.as_bytes())
-        .map_err(|e| e.to_string())?;
+    let blob = save_keyfile(&kid, &gen.secret, password.as_bytes()).map_err(|e| e.to_string())?;
     std::fs::write(&path, &blob).map_err(|e| e.to_string())?;
 
     let info = KeyInfo {
@@ -65,7 +64,11 @@ fn load_keypair(path: String, password: String) -> Result<KeyInfo, String> {
         kid: kid.clone(),
         public_key_hex: public_key_hex(&public),
     };
-    *KEY.lock().unwrap() = Some(LoadedKey { kid, secret, public });
+    *KEY.lock().unwrap() = Some(LoadedKey {
+        kid,
+        secret,
+        public,
+    });
     Ok(info)
 }
 
@@ -81,8 +84,7 @@ fn issue_license(app: String, hardware_code: String, exp: u64) -> Result<String,
 #[tauri::command]
 fn generate_machine_code() -> Result<String, String> {
     // 返回紧凑硬件码字符串（board:disk），供管理员粘贴到签发表单
-    let raw =
-        lic_hwinfo::RawHardwareCode::collect().map_err(|e| e.to_string())?;
+    let raw = lic_hwinfo::RawHardwareCode::collect().map_err(|e| e.to_string())?;
     Ok(lic_hwinfo::HardwareCode::from_raw(&raw).to_compact())
 }
 
@@ -96,8 +98,7 @@ fn test_verify(license_key: String) -> Result<VerifyInfo, String> {
     let mut registry = PublicKeyRegistry::new();
     registry.add(loaded.kid.clone(), loaded.public);
 
-    let mut verifier =
-        Verifier::new(&state_dir, registry).map_err(|e| e.to_string())?;
+    let mut verifier = Verifier::new(&state_dir, registry).map_err(|e| e.to_string())?;
 
     match verifier.verify(&license_key, None) {
         Ok(signed) => Ok(VerifyInfo {

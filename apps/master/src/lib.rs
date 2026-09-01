@@ -15,8 +15,8 @@ use std::sync::Mutex;
 
 use lic_crypto::{PublicKey, SecretKey};
 use lic_generator_core::{
-    generate_keypair, issue_license as do_issue, load_keyfile, parse_hardware_code,
-    public_key_hex, save_keyfile, KeyStoreError,
+    generate_keypair, issue_license as do_issue, load_keyfile, parse_hardware_code, public_key_hex,
+    save_keyfile, KeyStoreError,
 };
 use lic_license::{encode, EncodeError, SignedLicense};
 use lic_verify::{PublicKeyRegistry, Verifier, VerifyError};
@@ -83,7 +83,10 @@ impl std::fmt::Display for MasterError {
             MasterError::NotUnlocked => write!(f, "私钥未解锁，请先执行 unlock"),
             MasterError::InvalidInput(msg) => write!(f, "{msg}"),
             MasterError::Duplicate(mid_hash) => {
-                write!(f, "该机器码已签发过激活码（mid_hash={mid_hash:?}），如需重签请确认")
+                write!(
+                    f,
+                    "该机器码已签发过激活码（mid_hash={mid_hash:?}），如需重签请确认"
+                )
             }
             MasterError::KeyStore(e) => write!(f, "密钥错误: {e}"),
             MasterError::Encode(e) => write!(f, "激活码编码错误: {e}"),
@@ -143,11 +146,18 @@ impl MasterService {
     /// 口令通过 `Zeroizing` 保护，用完即清。
     pub fn unlock(&self, password: &str) -> Result<(), MasterError> {
         let pass = Zeroizing::new(password.to_string());
-        let path = self.config.keys_dir.join(format!("{}.lickey", self.config.kid));
+        let path = self
+            .config
+            .keys_dir
+            .join(format!("{}.lickey", self.config.kid));
         let blob = std::fs::read(&path).map_err(MasterError::Io)?;
         let (kid, secret) = load_keyfile(&blob, pass.as_bytes())?;
         let public = secret.public();
-        *self.key.lock().unwrap() = Some(LoadedKey { kid, secret, public });
+        *self.key.lock().unwrap() = Some(LoadedKey {
+            kid,
+            secret,
+            public,
+        });
         Ok(())
     }
 
@@ -169,16 +179,21 @@ impl MasterService {
         let app = app.trim();
         let mid = machine_code.trim();
         if app.is_empty() || mid.is_empty() {
-            return Err(MasterError::InvalidInput("app 与 machine_code 不能为空".into()));
+            return Err(MasterError::InvalidInput(
+                "app 与 machine_code 不能为空".into(),
+            ));
         }
         // 解析并校验机器码格式（非法字符/长度 → 明确错误）
-        let hw = parse_hardware_code(mid)
-            .map_err(|_| MasterError::InvalidInput("机器码格式不正确（应为 board_hash:disk_hash，各 32 位 hex）".into()))?;
+        let hw = parse_hardware_code(mid).map_err(|_| {
+            MasterError::InvalidInput(
+                "机器码格式不正确（应为 board_hash:disk_hash，各 32 位 hex）".into(),
+            )
+        })?;
 
         // 重复签发拦截（同一 app + 机器码）
         let mid_hash = hash_mid(mid);
-        if let Some(dup) = find_existing(&self.config.audit_path, app, &mid_hash)
-            .map_err(MasterError::Audit)?
+        if let Some(dup) =
+            find_existing(&self.config.audit_path, app, &mid_hash).map_err(MasterError::Audit)?
         {
             return Err(MasterError::Duplicate(dup.mid_hash));
         }
@@ -210,7 +225,7 @@ impl MasterService {
             .map_err(|_| MasterError::InvalidInput("机器码格式不正确".into()))?;
 
         let mut registry = PublicKeyRegistry::new();
-        registry.add(loaded.kid.clone(), loaded.public.clone());
+        registry.add(loaded.kid.clone(), loaded.public);
 
         // 每次验证用独立状态目录，避免同机重复验证触发重放误报
         let state_dir = std::env::temp_dir().join(format!(

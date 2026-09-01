@@ -47,7 +47,11 @@ pub fn read_all(path: &Path) -> Result<Vec<AuditRecord>, String> {
 }
 
 /// 查找同一 app + 机器码是否已签发过（重复签发提醒）。
-pub fn find_existing(path: &Path, app: &str, mid_hash: &str) -> Result<Option<AuditRecord>, String> {
+pub fn find_existing(
+    path: &Path,
+    app: &str,
+    mid_hash: &str,
+) -> Result<Option<AuditRecord>, String> {
     Ok(read_all(path)?
         .into_iter()
         .find(|r| r.app == app && r.mid_hash == mid_hash))

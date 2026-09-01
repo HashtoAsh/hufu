@@ -4,11 +4,13 @@ mod aes_gcm;
 mod argon2;
 mod ed25519;
 
-pub use aes_gcm::{decrypt, encrypt, decrypt_with_nonce, encrypt_with_nonce, DecryptionError, EncryptionError};
+pub use aes_gcm::{
+    decrypt, decrypt_with_nonce, encrypt, encrypt_with_nonce, DecryptionError, EncryptionError,
+};
 pub use argon2::{derive_key, DeriveError};
 pub use ed25519::{
-    sign, verify, Keypair, PublicKey, SecretKey, Signature, SignError, VerifyError,
-    signature_from_base64, signature_to_base64,
+    sign, signature_from_base64, signature_to_base64, verify, Keypair, PublicKey, SecretKey,
+    SignError, Signature, VerifyError,
 };
 
 /// 私钥文件魔数，用于格式识别。

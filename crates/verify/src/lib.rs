@@ -26,7 +26,10 @@ pub struct Verifier {
 
 impl Verifier {
     /// 创建验证器。`state_dir` 为状态文件目录（防回滚计数器 + nonce 池）。
-    pub fn new(state_dir: impl AsRef<std::path::Path>, keys: PublicKeyRegistry) -> Result<Self, VerifyError> {
+    pub fn new(
+        state_dir: impl AsRef<std::path::Path>,
+        keys: PublicKeyRegistry,
+    ) -> Result<Self, VerifyError> {
         Ok(Self {
             keys,
             replay: ReplayGuard::open(state_dir.as_ref())?,
@@ -50,9 +53,8 @@ impl Verifier {
         machine_code: Option<&HardwareCode>,
     ) -> VerifyResult {
         // 1. 解码激活码
-        let signed: SignedLicense = decode(license_key).map_err(|e| {
-            VerifyError::BadLicense(e.to_string())
-        })?;
+        let signed: SignedLicense =
+            decode(license_key).map_err(|e| VerifyError::BadLicense(e.to_string()))?;
 
         // 2. 按 kid 选择公钥验签
         let public = self
@@ -79,11 +81,14 @@ impl Verifier {
         self.state.check_rollback(now)?;
 
         // 5. 硬件码匹配
-        let expected = signed.hardware_code().map_err(|_| VerifyError::BadHardwareCode)?;
+        let expected = signed
+            .hardware_code()
+            .map_err(|_| VerifyError::BadHardwareCode)?;
         let current = match machine_code {
             Some(fp) => fp.clone(),
             None => {
-                let raw = RawHardwareCode::collect().map_err(|e| VerifyError::CollectFailed(e.to_string()))?;
+                let raw = RawHardwareCode::collect()
+                    .map_err(|e| VerifyError::CollectFailed(e.to_string()))?;
                 HardwareCode::from_raw(&raw)
             }
         };

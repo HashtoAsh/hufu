@@ -46,7 +46,11 @@ impl HardwareCode {
             return None;
         }
         let conv = |p: &str| -> Option<String> {
-            if p.is_empty() { None } else { Some(p.to_string()) }
+            if p.is_empty() {
+                None
+            } else {
+                Some(p.to_string())
+            }
         };
         Some(Self {
             board: conv(parts[0]),
@@ -104,7 +108,11 @@ mod tests {
     }
 
     fn some(s: &str) -> Option<String> {
-        if s.is_empty() { None } else { Some(s.to_string()) }
+        if s.is_empty() {
+            None
+        } else {
+            Some(s.to_string())
+        }
     }
 
     #[test]
@@ -120,7 +128,10 @@ mod tests {
         let current = hw("b", "d2");
         let score = W_BOARD;
         assert!(score >= DEFAULT_THRESHOLD);
-        assert_eq!(fuzzy_match(&current, &expected, DEFAULT_THRESHOLD), HardwareMatch::Match);
+        assert_eq!(
+            fuzzy_match(&current, &expected, DEFAULT_THRESHOLD),
+            HardwareMatch::Match
+        );
     }
 
     #[test]
@@ -130,7 +141,10 @@ mod tests {
         let current = hw("b2", "d");
         let score = W_DISK;
         assert!(score < DEFAULT_THRESHOLD);
-        assert_eq!(fuzzy_match(&current, &expected, DEFAULT_THRESHOLD), HardwareMatch::Mismatch);
+        assert_eq!(
+            fuzzy_match(&current, &expected, DEFAULT_THRESHOLD),
+            HardwareMatch::Mismatch
+        );
     }
 
     #[test]

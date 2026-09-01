@@ -29,7 +29,10 @@ pub(crate) fn build_hardware_code(
     board: Option<String>,
     disk: Option<String>,
 ) -> Result<RawHardwareCode, HwError> {
-    let norm = |o: Option<String>| o.and_then(|s| clean(&s)).map(|s| RawHardwareCode::normalize_field(&s));
+    let norm = |o: Option<String>| {
+        o.and_then(|s| clean(&s))
+            .map(|s| RawHardwareCode::normalize_field(&s))
+    };
     Ok(RawHardwareCode {
         board: norm(board),
         disk: norm(disk),
