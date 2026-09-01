@@ -1,0 +1,20 @@
+[package]
+name = "license-master"
+version = "1.1.0"
+edition = "2021"
+description = "母端集中式签发正式代码（CLI）：密钥管理 + 集中签发 + 审计日志"
+license = "MIT"
+
+[dependencies]
+lic-crypto = { path = "../../crates/crypto" }
+lic-hwinfo = { path = "../../crates/hwinfo" }
+lic-license = { path = "../../crates/license" }
+lic-verify = { path = "../../crates/verify" }
+lic-generator-core = { path = "../../crates/generator-core" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+zeroize = "1"
+hex = "0.4"
+sha2 = "0.10"

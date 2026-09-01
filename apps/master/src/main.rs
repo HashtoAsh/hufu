@@ -1,0 +1,204 @@
+//! 母端集中式签发 CLI。
+//!
+//! 用法示例：
+//!   license-master init  --kid key_001 --dir ./keys          # 口令经 MASTER_KEY_PASS 或 --pass
+//!   license-master issue --app software_a --mid board:disk --never
+//!   license-master issue --app software_a --mid board:disk --days 365
+//!   license-master verify --license <code> --mid board:disk
+//!   license-master audit
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use license_master::{MasterConfig, MasterError, MasterService};
+use zeroize::Zeroizing;
+
+const DEFAULT_DIR: &str = "./keys";
+const DEFAULT_KID: &str = "key_001";
+const PASS_ENV: &str = "MASTER_KEY_PASS";
+
+#[derive(Parser)]
+#[command(name = "license-master", version, about = "激活码集中签发母端")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 初始化密钥对并加密保存（一次性）
+    Init {
+        /// 密钥标识
+        #[arg(long, default_value = DEFAULT_KID)]
+        kid: String,
+        /// 私钥目录
+        #[arg(long, default_value = DEFAULT_DIR)]
+        dir: PathBuf,
+        /// 口令（不传则读环境变量 MASTER_KEY_PASS）
+        #[arg(long)]
+        pass: Option<String>,
+    },
+    /// 签发激活码
+    Issue {
+        /// 应用标识
+        #[arg(long)]
+        app: String,
+        /// 客户端机器码（紧凑格式 board_hash:disk_hash）
+        #[arg(long)]
+        mid: String,
+        /// 过期时间（Unix 秒）
+        #[arg(long)]
+        exp: Option<u64>,
+        /// 永不过期
+        #[arg(long)]
+        never: bool,
+        /// 自今天起 N 天后过期
+        #[arg(long)]
+        days: Option<u64>,
+        /// 密钥标识
+        #[arg(long, default_value = DEFAULT_KID)]
+        kid: String,
+        /// 私钥目录
+        #[arg(long, default_value = DEFAULT_DIR)]
+        dir: PathBuf,
+        /// 口令（不传则读环境变量 MASTER_KEY_PASS）
+        #[arg(long)]
+        pass: Option<String>,
+    },
+    /// 本地自检验证激活码
+    Verify {
+        /// 激活码
+        #[arg(long)]
+        license: String,
+        /// 对应的机器码（紧凑格式）
+        #[arg(long)]
+        mid: String,
+        /// 密钥标识
+        #[arg(long, default_value = DEFAULT_KID)]
+        kid: String,
+        /// 私钥目录
+        #[arg(long, default_value = DEFAULT_DIR)]
+        dir: PathBuf,
+        /// 口令（不传则读环境变量 MASTER_KEY_PASS）
+        #[arg(long)]
+        pass: Option<String>,
+    },
+    /// 查看签发审计记录
+    Audit {
+        /// 私钥目录（审计日志位于其中 audit.jsonl）
+        #[arg(long, default_value = DEFAULT_DIR)]
+        dir: PathBuf,
+        /// 密钥标识（用于定位审计文件）
+        #[arg(long, default_value = DEFAULT_KID)]
+        kid: String,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("错误: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<(), MasterError> {
+    match cli.cmd {
+        Cmd::Init { kid, dir, pass } => {
+            let cfg = make_config(&dir, &kid);
+            let svc = MasterService::new(cfg);
+            let pass = resolve_password(pass.as_deref())?;
+            let pub_hex = svc.init_keys(&pass)?;
+            println!("密钥已生成并加密保存: {}", dir.join(format!("{kid}.lickey")).display());
+            println!("公钥 hex（配置到客户端）: {pub_hex}");
+            println!("请立即离线备份私钥文件与口令。");
+            Ok(())
+        }
+        Cmd::Issue { app, mid, exp, never, days, kid, dir, pass } => {
+            let exp = resolve_exp(exp, never, days)?;
+            let cfg = make_config(&dir, &kid);
+            let svc = MasterService::new(cfg);
+            let pass = resolve_password(pass.as_deref())?;
+            svc.unlock(&pass)?;
+            let issued = svc.issue(&app, &mid, exp)?;
+            println!("签发成功 (kid={}, app={}, exp={})", issued.kid, app, exp_display(exp));
+            println!("激活码: {}", issued.license);
+            Ok(())
+        }
+        Cmd::Verify { license, mid, kid, dir, pass } => {
+            let cfg = make_config(&dir, &kid);
+            let svc = MasterService::new(cfg);
+            let pass = resolve_password(pass.as_deref())?;
+            svc.unlock(&pass)?;
+            let verified = svc.verify(&license, &mid)?;
+            println!("验证通过 ✓ (app={})", verified.license.app);
+            Ok(())
+        }
+        Cmd::Audit { dir, kid } => {
+            let cfg = make_config(&dir, &kid);
+            let svc = MasterService::new(cfg);
+            let recs = svc.audit_records()?;
+            if recs.is_empty() {
+                println!("暂无签发记录。");
+                return Ok(());
+            }
+            println!("共 {} 条签发记录:", recs.len());
+            for r in &recs {
+                println!(
+                    "  {} | app={} | exp={} | mid={} | license={}",
+                    r.ts, r.app, r.exp, r.mid_hash, r.license
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn make_config(dir: &PathBuf, kid: &str) -> MasterConfig {
+    MasterConfig {
+        keys_dir: dir.clone(),
+        audit_path: dir.join("audit.jsonl"),
+        kid: kid.to_string(),
+    }
+}
+
+/// 口令来源：--pass > 环境变量 MASTER_KEY_PASS。均无则报错（口令不硬编码）。
+fn resolve_password(cli: Option<&str>) -> Result<Zeroizing<String>, MasterError> {
+    if let Some(p) = cli {
+        if !p.is_empty() {
+            return Ok(Zeroizing::new(p.to_string()));
+        }
+    }
+    match std::env::var(PASS_ENV) {
+        Ok(p) if !p.is_empty() => Ok(Zeroizing::new(p)),
+        _ => Err(MasterError::InvalidInput(
+            "未提供口令：请设置环境变量 MASTER_KEY_PASS，或使用 --pass".into(),
+        )),
+    }
+}
+
+/// 过期策略：--exp > --days > --never，必须显式指定其一。
+fn resolve_exp(exp: Option<u64>, never: bool, days: Option<u64>) -> Result<u64, MasterError> {
+    match (exp, days, never) {
+        (Some(e), _, _) => Ok(e),
+        (None, Some(d), _) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|n| n.as_secs())
+                .unwrap_or(0);
+            Ok(now + d * 86_400)
+        }
+        (None, None, true) => Ok(0),
+        (None, None, false) => Err(MasterError::InvalidInput(
+            "请指定过期策略：--exp <unix秒> / --days <天数> / --never".into(),
+        )),
+    }
+}
+
+fn exp_display(exp: u64) -> String {
+    if exp == 0 {
+        "永不过期".to_string()
+    } else {
+        format!("{exp}（{}）", exp)
+    }
+}

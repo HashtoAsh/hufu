@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <RootNamespace>LicenseVerifyExample</RootNamespace>
+  </PropertyGroup>
+  <!-- 运行前请将 license_verify.dll 复制到本目录或输出目录 -->
+  <ItemGroup>
+    <None Update="license_verify.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('license_verify.dll')" />
+  </ItemGroup>
+</Project>

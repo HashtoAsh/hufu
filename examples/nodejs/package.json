@@ -1,0 +1,13 @@
+{
+  "name": "license-verify-example",
+  "version": "1.1.0",
+  "private": true,
+  "description": "激活码验证 Node.js 示例",
+  "main": "verify_example.js",
+  "scripts": {
+    "start": "node verify_example.js"
+  },
+  "dependencies": {
+    "koffi": "^2"
+  }
+}

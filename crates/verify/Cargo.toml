@@ -1,0 +1,30 @@
+[package]
+name = "lic-verify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "lic_verify"
+path = "src/lib.rs"
+
+[dependencies]
+lic-crypto = { path = "../crypto" }
+lic-hwinfo = { path = "../hwinfo" }
+lic-license = { path = "../license" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rand = { workspace = true }
+rand_core = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+sha2 = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+
+[dev-dependencies]
+lic-crypto = { path = "../crypto" }
+lic-license = { path = "../license" }

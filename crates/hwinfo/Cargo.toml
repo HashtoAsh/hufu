@@ -1,0 +1,21 @@
+[package]
+name = "lic-hwinfo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "lic_hwinfo"
+path = "src/lib.rs"
+
+[dependencies]
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+wmi = "0.14"
+serde = { workspace = true }
+
+[dev-dependencies]

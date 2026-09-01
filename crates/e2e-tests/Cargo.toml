@@ -1,0 +1,20 @@
+[package]
+name = "lic-e2e-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "lic_e2e_tests"
+path = "src/lib.rs"
+
+[dependencies]
+lic-crypto = { path = "../crypto" }
+lic-hwinfo = { path = "../hwinfo" }
+lic-license = { path = "../license" }
+lic-verify = { path = "../verify" }
+lic-generator-core = { path = "../generator-core" }
+hex = { workspace = true }
+rand = { workspace = true }

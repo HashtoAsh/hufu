@@ -1,0 +1,57 @@
+# 激活码验证系统 CI 流水线
+#
+# 说明：
+# - 本文件按 Gitee Go 兼容的 GitHub Actions 语法编写；
+#   若 Gitee Go 对个别字段有差异，请按 Gitee Go 官方文档微调。
+# - 流水线：格式化检查 → Clippy → 单元/集成测试 → Release 构建。
+# - 部署步骤未包含（部署需人工确认，见 DevOpsAgent 规范）。
+
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  check-test-build:
+    name: 检查-测试-构建
+    runs-on: ubuntu-latest
+    env:
+      # 生产构建种子（演示值，正式环境请改为 CI Secret 注入）
+      LIC_STATE_SEED: 0000000000000000000000000000000000000000000000000000000000000000
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: clippy, rustfmt
+
+      - name: 格式化检查
+        run: cargo fmt --check
+
+      - name: Clippy 静态检查
+        run: cargo clippy -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p license-master -- -D warnings
+
+      - name: 单元与集成测试
+        run: cargo test -p lic-verify -p lic-e2e-tests -p license-master
+
+      - name: Release 构建
+        run: cargo build --release -p lic-ffi -p license-master
+
+  audit:
+    name: 依赖安全审计（cargo audit）
+    runs-on: ubuntu-latest
+    # 依赖漏洞扫描定期执行；如首次使用需安装 cargo-audit
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: 安装并运行 cargo-audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit

@@ -1,0 +1,21 @@
+[package]
+name = "lic-generator-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "lic_generator_core"
+path = "src/lib.rs"
+
+[dependencies]
+lic-crypto = { path = "../crypto" }
+lic-hwinfo = { path = "../hwinfo" }
+lic-license = { path = "../license" }
+hex = { workspace = true }
+rand = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]

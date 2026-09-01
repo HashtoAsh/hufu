@@ -1,0 +1,33 @@
+# ===== Rust 构建产物 =====
+/target
+**/*.rs.bk
+
+# ===== Node / Tauri 前端 =====
+apps/generator/node_modules/
+apps/generator/dist/
+
+# Tauri 生成目录
+apps/generator/src-tauri/target/
+apps/generator/src-tauri/gen/
+
+# ===== 发布产物（CI 构建生成，不入库）=====
+/dist-release/
+
+# ===== 敏感文件（严禁入库）=====
+# 构建种子（状态密钥派生材料）
+.cargo/lic-state-seed.txt
+# 私钥文件
+*.lickey
+*.pem
+*.key
+
+# ===== IDE / 本地配置 =====
+.vscode/
+.idea/
+
+# ===== 调试与临时文件 =====
+*.pdb
+*.exp
+*.d
+*.exe.manifest
+*.log

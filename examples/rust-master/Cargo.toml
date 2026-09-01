@@ -1,0 +1,17 @@
+[package]
+name = "rust-master"
+version = "1.1.0"
+edition = "2021"
+description = "母端集中式签发示例：加载私钥 -> 解析机器码 -> 签发激活码 -> 验证"
+publish = false
+
+# 独立 workspace，避免并入根 workspace
+[workspace]
+
+[dependencies]
+lic-crypto = { path = "../../crates/crypto" }
+lic-hwinfo = { path = "../../crates/hwinfo" }
+lic-license = { path = "../../crates/license" }
+lic-verify = { path = "../../crates/verify" }
+lic-generator-core = { path = "../../crates/generator-core" }
+anyhow = "1"
