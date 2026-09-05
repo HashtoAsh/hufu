@@ -88,7 +88,7 @@ impl LicenseBuilder {
             nonce: self.nonce,
         };
         let signing_input = signing_input(&license);
-        let sig: Signature = sign(secret, signing_input.as_bytes());
+        let sig: Signature = sign(secret, &signing_input);
         SignedLicense {
             license,
             sig: signature_to_base64(&sig),
@@ -102,7 +102,7 @@ impl SignedLicense {
         let sig = signature_from_base64(&self.sig)
             .map_err(|e| LicenseError::BadSigEncoding(e.to_string()))?;
         let signing_input = signing_input(&self.license);
-        verify(public, signing_input.as_bytes(), &sig).map_err(|_| LicenseError::BadSignature)
+        verify(public, &signing_input, &sig).map_err(|_| LicenseError::BadSignature)
     }
 
     /// 提取机器硬件码。
@@ -111,19 +111,15 @@ impl SignedLicense {
     }
 }
 
-/// 计算签名输入：各字段字典序拼接值（sig 除外）。
-/// 顺序：app, exp, iat, kid, mid, nonce, ver
-fn signing_input(lic: &License) -> String {
-    format!(
-        "{app}{exp}{iat}{kid}{mid}{nonce}{ver}",
-        app = lic.app,
-        exp = lic.exp,
-        iat = lic.iat,
-        kid = lic.kid,
-        mid = lic.mid,
-        nonce = lic.nonce,
-        ver = lic.ver,
-    )
+/// 计算签名输入：License 全部字段的确定性 JSON 序列化（sig 除外）。
+///
+/// serde 按结构体声明顺序输出字段，JSON 自定界（长度/引号/类型明确），
+/// 不存在「无分隔符拼接」的规范化碰撞（修复评审 SEC-02）。
+/// 结构体字段与签名输入天然一一对应——新增字段自动被签名覆盖，
+/// 不再依赖手工维护字段清单。
+fn signing_input(lic: &License) -> Vec<u8> {
+    // License 仅含 String/u64，序列化不可失败
+    serde_json::to_vec(lic).expect("License 序列化不可失败")
 }
 
 fn now_unix() -> u64 {
@@ -163,5 +159,50 @@ mod tests {
             .sign(&kp.secret);
         signed.license.app = "software_b".to_string();
         assert!(signed.verify_signature(&kp.public).is_err());
+    }
+
+    #[test]
+    fn signing_input_is_canonical_and_covers_all_fields() {
+        // SEC-02 回归：签名输入是包含全部业务字段的确定性 JSON，
+        // 且不含 sig；新增字段将被自动覆盖，不再手工维护。
+        let kp = Keypair::generate();
+        let hw = HardwareCode {
+            board: Some("b".into()),
+            disk: Some("d".into()),
+        };
+        let signed = LicenseBuilder::new("key_001", "software_a", &hw)
+            .exp(2000000000)
+            .sign(&kp.secret);
+
+        let input = String::from_utf8(signing_input(&signed.license)).unwrap();
+        for field in ["ver", "kid", "mid", "app", "iat", "exp", "nonce"] {
+            assert!(
+                input.contains(&format!("\"{field}\":")),
+                "字段 {field} 必须被签名覆盖，实际输入: {input}"
+            );
+        }
+        assert!(!input.contains("\"sig\""), "sig 不得出现在签名输入中");
+    }
+
+    #[test]
+    fn field_value_changes_invalidate_signature() {
+        // 任一业务字段被篡改都应导致验签失败（逐字段抽查）
+        let kp = Keypair::generate();
+        let hw = HardwareCode {
+            board: Some("b".into()),
+            disk: Some("d".into()),
+        };
+        for mutate in [
+            Box::new(|l: &mut License| l.app = "other".into()) as Box<dyn Fn(&mut License)>,
+            Box::new(|l: &mut License| l.exp = 1),
+            Box::new(|l: &mut License| l.mid = "x:y".into()),
+            Box::new(|l: &mut License| l.nonce = "deadbeef".into()),
+        ] {
+            let mut signed = LicenseBuilder::new("key_001", "software_a", &hw)
+                .exp(2000000000)
+                .sign(&kp.secret);
+            mutate(&mut signed.license);
+            assert!(signed.verify_signature(&kp.public).is_err());
+        }
     }
 }

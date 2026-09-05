@@ -3,7 +3,7 @@
 use crate::error::VerifyError;
 use crate::state_key::{legacy_state_key, state_key};
 use lic_crypto::{decrypt, encrypt};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -12,8 +12,10 @@ const MAX_NONCES: usize = 1024;
 
 const POOL_FILE: &str = "nonce_pool.bin";
 
+/// nonce 池：`pool` 维护 LRU 顺序（持久化），`seen` 提供 O(1) 查重（修复评审 PERF-02）。
 pub struct ReplayGuard {
     pool: VecDeque<String>,
+    seen: HashSet<String>,
     dir: std::path::PathBuf,
 }
 
@@ -33,21 +35,26 @@ impl ReplayGuard {
         } else {
             VecDeque::with_capacity(MAX_NONCES)
         };
+        let seen = pool.iter().cloned().collect();
         Ok(Self {
             pool,
+            seen,
             dir: dir.to_path_buf(),
         })
     }
 
-    /// 检查 nonce 是否已使用；未使用则记录并持久化。
+    /// 检查 nonce 是否已使用（O(1)）；未使用则记录并持久化。
     pub fn check_and_record(&mut self, nonce: &str) -> Result<(), VerifyError> {
-        if self.pool.iter().any(|n| n == nonce) {
+        if self.seen.contains(nonce) {
             return Err(VerifyError::ReplayDetected);
         }
         if self.pool.len() >= MAX_NONCES {
-            self.pool.pop_front();
+            if let Some(oldest) = self.pool.pop_front() {
+                self.seen.remove(&oldest);
+            }
         }
         self.pool.push_back(nonce.to_string());
+        self.seen.insert(nonce.to_string());
         self.persist()?;
         Ok(())
     }

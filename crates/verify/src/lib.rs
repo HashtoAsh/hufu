@@ -1,4 +1,11 @@
-//! 验证引擎：验签 + 硬件码模糊匹配 + 时间校验 + 重放/回滚防护。
+//! 验证引擎：验签 + 硬件码模糊匹配（fail-closed）+ 时间校验 + 防回滚。
+//!
+//! 校验语义（修复评审 FUN-01）：
+//! - `verify`：**幂等校验**，可重复调用（「每次启动验证」场景），不消费 nonce；
+//! - `activate`：**一次性激活**，校验通过后将 nonce 写入本地池，同一激活码重复激活返回 `ReplayDetected`。
+//!
+//! 离线场景下防复制已由机器绑定（mid）承担，nonce 消费仅保留给
+//! 「激活一次后由宿主自行记录状态」的集成方式。
 
 mod error;
 mod public_keys;
@@ -7,7 +14,7 @@ mod state;
 mod state_key;
 
 use lic_hwinfo::{fuzzy_match, HardwareCode, HardwareMatch, RawHardwareCode, DEFAULT_THRESHOLD};
-use lic_license::{decode, SignedLicense};
+use lic_license::{decode, SignedLicense, PAYLOAD_VERSION};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use error::{VerifyError, VerifyResult};
@@ -44,7 +51,10 @@ impl Verifier {
         self
     }
 
-    /// 验证激活码。
+    /// 验证激活码（幂等）。
+    ///
+    /// 解码 → 版本校验 → 验签 → 时间校验 → 防回滚 → 硬件码匹配 → 推进状态。
+    /// **不消费 nonce**：同一激活码可重复验证通过，适用于「每次启动验证」。
     ///
     /// `machine_code` 为 None 时，库内部重新采集当前机器硬件码。
     pub fn verify(
@@ -52,11 +62,46 @@ impl Verifier {
         license_key: &str,
         machine_code: Option<&HardwareCode>,
     ) -> VerifyResult {
+        let (signed, now) = self.validate(license_key, machine_code)?;
+        self.state.advance(now)?;
+        Ok(signed)
+    }
+
+    /// 一次性激活：与 `verify` 相同校验，但通过后将 nonce 写入本地池；
+    /// 同一激活码重复激活返回 `ReplayDetected`。
+    ///
+    /// 适用于「激活一次后由宿主自行记录激活状态」的集成方式；
+    /// 常规「每次启动验证」请使用 `verify`。
+    pub fn activate(
+        &mut self,
+        license_key: &str,
+        machine_code: Option<&HardwareCode>,
+    ) -> VerifyResult {
+        let (signed, now) = self.validate(license_key, machine_code)?;
+        self.replay.check_and_record(&signed.license.nonce)?;
+        self.state.advance(now)?;
+        Ok(signed)
+    }
+
+    /// 公共校验步骤：解码 → 版本 → 验签 → 时间 → 防回滚 → 硬件码匹配。
+    fn validate(
+        &self,
+        license_key: &str,
+        machine_code: Option<&HardwareCode>,
+    ) -> Result<(SignedLicense, u64), VerifyError> {
         // 1. 解码激活码
         let signed: SignedLicense =
             decode(license_key).map_err(|e| VerifyError::BadLicense(e.to_string()))?;
 
-        // 2. 按 kid 选择公钥验签
+        // 2. 载荷版本校验：不支持的版本（如 v1.1 旧签名方案）显式拒绝
+        if signed.license.ver != PAYLOAD_VERSION {
+            return Err(VerifyError::BadLicense(format!(
+                "unsupported payload version {} (expected {PAYLOAD_VERSION})",
+                signed.license.ver
+            )));
+        }
+
+        // 3. 按 kid 选择公钥验签
         let public = self
             .keys
             .get(&signed.license.kid)
@@ -65,22 +110,23 @@ impl Verifier {
             .verify_signature(public)
             .map_err(|_| VerifyError::BadSignature)?;
 
-        // 3. 时间校验
+        // 4. 时间校验
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .map_err(|_| VerifyError::StateCorrupt("system time".into()))?;
-        if signed.license.iat > now + 300 {
+        let iat_skew = iat_skew_tolerance();
+        if signed.license.iat > now.saturating_add(iat_skew) {
             return Err(VerifyError::NotYetValid);
         }
         if signed.license.exp != 0 && signed.license.exp < now {
             return Err(VerifyError::Expired);
         }
 
-        // 4. 防回滚：当前时间不能早于状态文件中的最近验证时间（容差 7 天）
+        // 5. 防回滚：当前时间不能早于状态文件中的最近验证时间（容差 7 天）
         self.state.check_rollback(now)?;
 
-        // 5. 硬件码匹配
+        // 6. 硬件码匹配（fail-closed，主板维度必须命中）
         let expected = signed
             .hardware_code()
             .map_err(|_| VerifyError::BadHardwareCode)?;
@@ -96,13 +142,7 @@ impl Verifier {
             return Err(VerifyError::MachineMismatch);
         }
 
-        // 6. 重放防护：nonce 不能重复
-        self.replay.check_and_record(&signed.license.nonce)?;
-
-        // 7. 更新状态文件（计数器 + 时间戳）
-        self.state.advance(now)?;
-
-        Ok(signed)
+        Ok((signed, now))
     }
 }
 
@@ -112,12 +152,21 @@ pub fn generate_machine_code() -> Result<String, VerifyError> {
     Ok(raw.machine_code())
 }
 
+/// 默认签发时间前移容差 300 秒；可经环境变量 `LIC_VERIFY_IAT_SKEW_SECS` 覆盖
+/// （修复评审 FUN-05：签发机与客户端时钟偏差大时可放宽）。
+fn iat_skew_tolerance() -> u64 {
+    std::env::var("LIC_VERIFY_IAT_SKEW_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(300)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lic_crypto::Keypair;
     use lic_hwinfo::HardwareCode;
-    use lic_license::{encode, LicenseBuilder};
+    use lic_license::{decode, encode, LicenseBuilder};
     use std::path::PathBuf;
 
     fn temp_dir() -> PathBuf {
@@ -195,7 +244,8 @@ mod tests {
     }
 
     #[test]
-    fn replay_detected() {
+    fn repeat_verification_is_idempotent() {
+        // FUN-01 回归：verify 幂等，同一激活码可重复验证（每次启动验证场景）
         let dir = temp_dir();
         let kp = Keypair::generate();
         let mut keys = PublicKeyRegistry::new();
@@ -206,9 +256,50 @@ mod tests {
 
         let mut v = Verifier::new(&dir, keys).unwrap();
         assert!(v.verify(&key, Some(&code)).is_ok());
-        // 同一 nonce 二次验证应被拒绝
         let result = v.verify(&key, Some(&code));
+        assert!(result.is_ok(), "重复验证应通过: {:?}", result.err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn activate_consumes_nonce() {
+        // activate 为一次性：二次激活返回 ReplayDetected；verify 仍幂等可用
+        let dir = temp_dir();
+        let kp = Keypair::generate();
+        let mut keys = PublicKeyRegistry::new();
+        keys.add("key_001", kp.public.clone());
+
+        let code = hw("b", "d");
+        let key = make_license(&kp, &code, 0);
+
+        let mut v = Verifier::new(&dir, keys).unwrap();
+        assert!(v.activate(&key, Some(&code)).is_ok());
+        let result = v.activate(&key, Some(&code));
         assert_eq!(result.unwrap_err(), VerifyError::ReplayDetected);
+        assert!(v.verify(&key, Some(&code)).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unsupported_payload_version_rejected() {
+        // SEC-02 回归：不支持的载荷版本在验签前被显式拒绝
+        let dir = temp_dir();
+        let kp = Keypair::generate();
+        let mut keys = PublicKeyRegistry::new();
+        keys.add("key_001", kp.public.clone());
+
+        let code = hw("b", "d");
+        let key = make_license(&kp, &code, 0);
+        let mut signed = decode(&key).unwrap();
+        signed.license.ver = "0.9".to_string();
+        let tampered = encode(&signed).unwrap();
+
+        let mut v = Verifier::new(&dir, keys).unwrap();
+        let err = v.verify(&tampered, Some(&code)).unwrap_err();
+        assert!(
+            matches!(err, VerifyError::BadLicense(_)),
+            "旧版本应显式拒绝: {err:?}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

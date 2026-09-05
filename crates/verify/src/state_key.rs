@@ -2,7 +2,8 @@
 //!
 //! 密钥 = KDF(编译期内嵌种子, 设备身份)
 //! - 种子：构建时经环境变量 `LIC_STATE_SEED`（64 字符 hex，32 字节）内嵌；
-//!   未配置时回退到内置默认种子（开发/测试便利），生产构建必须显式设置。
+//!   release 构建缺失该变量时**编译期断言强制失败**（修复评审 SEC-03），
+//!   不再静默回退公开默认种子；默认种子仅限 debug/测试构建。
 //! - 设备身份：Windows 取注册表 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`；
 //!   其他平台读 `/etc/machine-id`；均失败时回退主机名。
 //!
@@ -27,6 +28,10 @@ pub fn legacy_state_key() -> [u8; 32] {
 }
 
 /// 编译期内嵌种子（32 字节）。优先 `LIC_STATE_SEED` 环境变量（hex 64 字符）。
+///
+/// 生产（release）构建强制要求该变量存在（见下方编译期断言），防止静默
+/// 回退到公开默认种子导致状态文件可被解密/伪造（修复评审 SEC-03）；
+/// 默认种子仅用于 debug/测试构建的便利。
 fn seed() -> [u8; 32] {
     if let Some(raw) = option_env!("LIC_STATE_SEED") {
         if let Ok(bytes) = hex::decode(raw.trim()) {
@@ -37,13 +42,31 @@ fn seed() -> [u8; 32] {
             }
         }
     }
-    // 开发/测试默认种子（生产构建务必通过 LIC_STATE_SEED 覆盖）
-    [
-        0x4c, 0x49, 0x43, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45, 0x5f, 0x53, 0x45, 0x45, 0x44, 0x00,
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-        0x10, 0x11,
-    ]
+    #[cfg(debug_assertions)]
+    {
+        // 开发/测试默认种子（仅 debug 构建使用；release 已由编译期断言拦截）
+        [
+            0x4c, 0x49, 0x43, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45, 0x5f, 0x53, 0x45, 0x45, 0x44,
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,
+            0x0e, 0x0f, 0x10, 0x11,
+        ]
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        unreachable!("release 构建必须设置 LIC_STATE_SEED（编译期断言已强制）")
+    }
 }
+
+/// 生产构建（release）编译期断言：必须提供 64 位 hex 的 `LIC_STATE_SEED`，
+/// 否则拒绝编译——绝不静默使用源码中可见的默认种子（修复评审 SEC-03）。
+#[cfg(not(debug_assertions))]
+const _LIC_STATE_SEED_REQUIRED: () = {
+    const LIC_STATE_SEED: Option<&str> = option_env!("LIC_STATE_SEED");
+    assert!(
+        matches!(LIC_STATE_SEED, Some(s) if s.len() == 64),
+        "release 构建必须设置 LIC_STATE_SEED（64 位 hex 随机值）"
+    );
+};
 
 /// 设备身份标识（字符串）。
 fn device_id() -> String {

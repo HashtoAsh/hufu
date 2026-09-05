@@ -7,8 +7,19 @@ use thiserror::Error;
 pub use ed25519_dalek::Signature;
 
 /// Ed25519 私钥（32 字节）。SigningKey 在 zeroize 特性启用时 drop 自动清零。
-#[derive(Clone, Debug)]
+///
+/// 注意：`Debug` 显式脱敏（不打印私钥字节），避免日志/panic 路径泄露秘密
+/// （修复评审 SEC-04）。如需克隆请用 `Clone`。
+#[derive(Clone)]
 pub struct SecretKey(pub(crate) SigningKey);
+
+impl std::fmt::Debug for SecretKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretKey")
+            .field("secret", &"[REDACTED]")
+            .finish()
+    }
+}
 
 /// Ed25519 公钥（32 字节）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,5 +156,16 @@ mod tests {
         let secret_bytes = kp.secret.to_bytes();
         let restored = SecretKey::from_bytes(&secret_bytes).unwrap();
         assert_eq!(restored.public().to_bytes(), kp.public.to_bytes());
+    }
+
+    #[test]
+    fn debug_redacts_secret_material() {
+        // SEC-04 回归：Debug 输出不得包含私钥字节，且明确标记脱敏
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let kp = Keypair::generate();
+        let dbg = format!("{:?}", kp.secret);
+        assert!(dbg.contains("REDACTED"), "Debug 应标记脱敏: {dbg}");
+        let b64 = STANDARD.encode(kp.secret.to_bytes());
+        assert!(!dbg.contains(&b64), "Debug 不得泄露私钥字节: {dbg}");
     }
 }

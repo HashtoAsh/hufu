@@ -108,13 +108,42 @@ pub extern "C" fn GenerateMachineCodeEx(out_buffer: *mut c_char, buffer_size: c_
     bytes.len() as c_int
 }
 
-/// 验证激活码。
+/// 验证激活码（幂等）。
 ///
-/// license_key: 激活码字符串
-/// machine_code: 当前机器码（可为 NULL，库内部重新采集）
-/// 返回: 1=通过, 0=未激活, -1=机器不匹配, -2=签名无效, -3=已过期, -4=重放, -5=状态异常, -100=其他
+/// 同一激活码可重复验证通过（适用于「每次启动验证」），不消费 nonce。
+///
+/// license_key: 激活码字符串（空/空白按「未激活」返回 0）
+/// machine_code: 当前机器码，可为 NULL（库内部采集）；非空须为
+///               紧凑格式 board_hash:disk_hash（GenerateMachineCodeEx 输出）
+/// 返回: 1=通过, 0=未激活, -1=机器不匹配, -2=签名无效, -3=已过期, -5=状态异常, -100=其他
 #[no_mangle]
 pub extern "C" fn VerifyLicense(license_key: *const c_char, machine_code: *const c_char) -> c_int {
+    verify_impl(license_key, machine_code, false)
+}
+
+/// 一次性激活：验证通过后将 nonce 写入本地池，同一激活码重复激活返回 -4。
+///
+/// 适用于「激活一次后由宿主自行记录激活状态」的集成方式；
+/// 常规「每次启动验证」请使用 VerifyLicense。
+///
+/// 返回: 1=通过, 0=未激活, -1=机器不匹配, -2=签名无效, -3=已过期, -4=重放, -5=状态异常, -100=其他
+#[no_mangle]
+pub extern "C" fn ActivateLicense(
+    license_key: *const c_char,
+    machine_code: *const c_char,
+) -> c_int {
+    verify_impl(license_key, machine_code, true)
+}
+
+/// 验证/激活公共实现。
+///
+/// 空/空白激活码按「未激活」处理（返回 0，修复评审 FUN-02）：
+/// `0` 为宿主区分「尚未激活」与「激活码无效」提供了明确信号。
+fn verify_impl(
+    license_key: *const c_char,
+    machine_code: *const c_char,
+    consume_nonce: bool,
+) -> c_int {
     if license_key.is_null() {
         set_err("license_key is null");
         return OTHER;
@@ -127,19 +156,51 @@ pub extern "C" fn VerifyLicense(license_key: *const c_char, machine_code: *const
             return OTHER;
         }
     };
+    if key.trim().is_empty() {
+        // 未激活：无激活码（清空错误缓冲，避免残留上次的错误描述）
+        error_buffer::set("");
+        return NOT_ACTIVATED;
+    }
 
-    // machine_code 参数暂保留为兼容位；本实现始终内部采集
-    let _ = machine_code;
+    // machine_code：可为 NULL，由库内部采集当前机器硬件码；
+    // 非空时须为紧凑格式 board_hash:disk_hash（GenerateMachineCodeEx 的输出），
+    // 库将直接使用该值比对，避免重复采集（修复评审 SMELL-01）。
+    let supplied_hw = if machine_code.is_null() {
+        None
+    } else {
+        let mc = unsafe { CStr::from_ptr(machine_code) };
+        match mc.to_str() {
+            Ok(s) if s.trim().is_empty() => None,
+            Ok(s) => match HardwareCode::from_compact(s.trim()) {
+                Some(hw) => Some(hw),
+                None => {
+                    set_err("machine_code 格式不正确（应为紧凑格式 board_hash:disk_hash）");
+                    return OTHER;
+                }
+            },
+            Err(_) => {
+                set_err("machine_code not utf8");
+                return OTHER;
+            }
+        }
+    };
 
-    let mut verifier = match globals::verifier() {
-        Ok(v) => v,
+    // 进程级单例（Mutex 串行化），首次调用时按环境配置初始化
+    let mut guard = match globals::verifier() {
+        Ok(g) => g,
         Err(e) => {
             set_err(&e);
             return STATE_ERROR;
         }
     };
+    let verifier = guard.as_mut().expect("verifier 首次调用已初始化");
 
-    match verifier.verify(key, None) {
+    let result = if consume_nonce {
+        verifier.activate(key, supplied_hw.as_ref())
+    } else {
+        verifier.verify(key, supplied_hw.as_ref())
+    };
+    match result {
         Ok(_) => OK,
         Err(e) => {
             let (code, msg) = err_to_code(&e);
@@ -150,6 +211,8 @@ pub extern "C" fn VerifyLicense(license_key: *const c_char, machine_code: *const
 }
 
 /// 从文件加载并验证激活码。
+///
+/// 文件不存在视为「未激活」（返回 0）；文件内容为空同样返回 0。
 #[no_mangle]
 pub extern "C" fn VerifyLicenseFile(file_path: *const c_char) -> c_int {
     if file_path.is_null() {
@@ -166,6 +229,11 @@ pub extern "C" fn VerifyLicenseFile(file_path: *const c_char) -> c_int {
     };
     let key = match std::fs::read_to_string(path) {
         Ok(s) => s.trim().to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // 未找到激活码文件 = 尚未激活
+            error_buffer::set("");
+            return NOT_ACTIVATED;
+        }
         Err(e) => {
             set_err(&format!("read file failed: {e}"));
             return OTHER;

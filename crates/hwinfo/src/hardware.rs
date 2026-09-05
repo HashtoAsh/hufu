@@ -1,7 +1,12 @@
-//! 加权硬件码模糊匹配。
+//! 加权硬件码模糊匹配（fail-closed）。
 //!
 //! 权重：主板 0.7 + 磁盘 0.3
 //! 阈值 ≥ 0.7（主板匹配即通过，允许磁盘升级；主板更换触发新机器判定）。
+//!
+//! 安全规则（fail-closed，修复评审 SEC-01）：
+//! - 主板是主维度：任一方缺失（采集失败/占位符）直接判不匹配，
+//!   与阈值无关，绝不因「两边都缺失」而放行；
+//! - 磁盘双方都缺失计 0 分（不再按命中处理），磁盘缺失不阻断主板匹配。
 //!
 //! 设计依据：主板与 CPU 物理绑定，换主板即换 CPU，作为主维度；
 //! 磁盘可单独升级（存储扩容），作为辅助维度，其变更不影响匹配。
@@ -68,17 +73,22 @@ pub enum HardwareMatch {
     Mismatch,
 }
 
-/// 加权比对 `current` 与 `expected`。
+/// 加权比对 `current` 与 `expected`（fail-closed）。
 ///
-/// 逐维度比对：命中（相等）得分；若两边都为 None（采集失败），按命中处理（兼容性）。
-/// 总分 ≥ `threshold` 视为匹配。
+/// 主板维度双方必须都存在且相等，否则直接判不匹配（与阈值无关）；
+/// 磁盘维度命中得分，双方都缺失计 0 分。总分 ≥ `threshold` 视为匹配。
 pub fn fuzzy_match(
     current: &HardwareCode,
     expected: &HardwareCode,
     threshold: f64,
 ) -> HardwareMatch {
-    let mut score = 0.0f64;
-    score += match_field(&current.board, &expected.board, W_BOARD);
+    // fail-closed 主规则：主板缺失或不等 → 立即不匹配，防止采集失败被放行
+    match (&current.board, &expected.board) {
+        (Some(c), Some(e)) if c == e => {}
+        _ => return HardwareMatch::Mismatch,
+    }
+
+    let mut score = W_BOARD;
     score += match_field(&current.disk, &expected.disk, W_DISK);
 
     if score >= threshold {
@@ -91,7 +101,6 @@ pub fn fuzzy_match(
 fn match_field(a: &Option<String>, b: &Option<String>, weight: f64) -> f64 {
     match (a, b) {
         (Some(x), Some(y)) if x == y => weight,
-        (None, None) => weight,
         _ => 0.0,
     }
 }
@@ -144,6 +153,63 @@ mod tests {
         assert_eq!(
             fuzzy_match(&current, &expected, DEFAULT_THRESHOLD),
             HardwareMatch::Mismatch
+        );
+    }
+
+    #[test]
+    fn missing_board_fails_closed() {
+        // SEC-01 回归：主板维度缺失（采集失败）绝不按「两边都缺失即匹配」放行
+        let expected = hw("b", "d");
+        let current = HardwareCode {
+            board: None,
+            disk: Some("d".into()),
+        };
+        assert_eq!(
+            fuzzy_match(&current, &expected, DEFAULT_THRESHOLD),
+            HardwareMatch::Mismatch
+        );
+
+        // 两边主板都缺失同样拒绝，且与阈值无关
+        let both_none = HardwareCode {
+            board: None,
+            disk: None,
+        };
+        assert_eq!(
+            fuzzy_match(&both_none, &both_none, DEFAULT_THRESHOLD),
+            HardwareMatch::Mismatch
+        );
+        assert_eq!(
+            fuzzy_match(&both_none, &both_none, 0.0),
+            HardwareMatch::Mismatch,
+            "fail-closed 与阈值无关"
+        );
+
+        // 期望侧主板缺失（签发时未采集到）同样拒绝
+        let expected_none_board = HardwareCode {
+            board: None,
+            disk: Some("d".into()),
+        };
+        let current = hw("b", "d");
+        assert_eq!(
+            fuzzy_match(&current, &expected_none_board, DEFAULT_THRESHOLD),
+            HardwareMatch::Mismatch
+        );
+    }
+
+    #[test]
+    fn missing_disk_still_matches_with_board() {
+        // 磁盘双方都缺失计 0 分，主板命中即达阈值
+        let expected = HardwareCode {
+            board: Some("b".into()),
+            disk: None,
+        };
+        let current = HardwareCode {
+            board: Some("b".into()),
+            disk: None,
+        };
+        assert_eq!(
+            fuzzy_match(&current, &expected, DEFAULT_THRESHOLD),
+            HardwareMatch::Match
         );
     }
 

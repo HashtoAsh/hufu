@@ -46,6 +46,29 @@ fn full_flow_issues_and_verifies() {
 }
 
 #[test]
+fn repeated_verification_is_idempotent() {
+    // FUN-01 回归：同一激活码重复验证通过（每次启动验证场景）
+    let state_dir = temp_dir("idem");
+    let key = generate_keypair("key_001");
+    let mut registry = PublicKeyRegistry::new();
+    registry.add("key_001", key.public.clone());
+
+    let hw = HardwareCode {
+        board: Some("board_hash".into()),
+        disk: Some("disk_hash".into()),
+    };
+    let signed = issue_license(&key.secret, "key_001", "software_a", &hw, 0);
+    let license_str = encode(&signed).unwrap();
+
+    let mut verifier = Verifier::new(&state_dir, registry).unwrap();
+    assert!(verifier.verify(&license_str, Some(&hw)).is_ok());
+    let second = verifier.verify(&license_str, Some(&hw));
+    assert!(second.is_ok(), "重复验证应通过: {:?}", second.err());
+
+    std::fs::remove_dir_all(&state_dir).ok();
+}
+
+#[test]
 fn tampered_license_rejected() {
     let state_dir = temp_dir("tamper");
     let key = generate_keypair("key_002");

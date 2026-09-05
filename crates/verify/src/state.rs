@@ -8,7 +8,18 @@ use std::path::Path;
 
 const STATE_FILE: &str = "state.bin";
 const MAGIC: &[u8; 8] = b"LICSTV01";
+/// 默认回拨容差 7 天；可经环境变量 `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` 覆盖
+/// （修复评审 FUN-05：固定容差对时钟偏差大的机器不友好）。
 const CLOCK_TOLERANCE_SECS: u64 = 7 * 24 * 3600;
+
+/// 读取回拨容差（秒）：环境变量优先，非法/缺失回退默认。
+fn rollback_tolerance() -> u64 {
+    std::env::var("LIC_VERIFY_ROLLBACK_TOLERANCE_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|t| *t > 0)
+        .unwrap_or(CLOCK_TOLERANCE_SECS)
+}
 
 #[derive(Debug, Clone)]
 struct StateData {
@@ -44,7 +55,8 @@ impl StateManager {
 
     /// 检查系统时间是否被回拨。
     pub fn check_rollback(&self, now: u64) -> Result<(), VerifyError> {
-        if self.data.last_verified > now + CLOCK_TOLERANCE_SECS {
+        let tolerance = rollback_tolerance();
+        if self.data.last_verified > now.saturating_add(tolerance) {
             return Err(VerifyError::ClockRolledBack);
         }
         Ok(())
