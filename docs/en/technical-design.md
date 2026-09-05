@@ -2,7 +2,7 @@
 
 > **中文版**: [技术文档](../技术文档.md)
 
-> **Project**: Standalone offline license-key verification system
+> **Project**: Hufu (虎符) — standalone offline license-key verification system
 > **Version**: v1.1
 > **Date**: 2026-08-26
 
@@ -50,7 +50,7 @@
 ## 2. Project Layout
 
 ```
-license-system/
+hufu/
 ├── Cargo.toml                    # workspace
 ├── crates/
 │   ├── crypto/                   # crypto primitive wrappers

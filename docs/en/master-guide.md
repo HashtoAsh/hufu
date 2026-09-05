@@ -2,7 +2,7 @@
 
 > **中文版**: [母端使用说明](../母端使用说明.md)
 
-> **Project**: Standalone software license-key verification system
+> **Project**: Hufu (虎符) — standalone software license-key verification system
 > **Version**: v1.1
 > **Intended audience**: Administrators who issue license keys centrally with the Master CLI
 > **Companion document**: Master Call Specification (《母端调用规范》)
@@ -12,7 +12,7 @@
 
 ## 1. What Is the Master CLI
 
-The Master CLI (`license-master.exe`) is the **issuing center** of the license-key system: it receives the machine code submitted by the user, signs a unique license key with the private key, and records an audit log for every issuance. The issuing engine reuses the core library and runs fully offline.
+The Master CLI (`license-master.exe`) is the **issuing center** of Hufu: it receives the machine code submitted by the user, signs a unique license key with the private key, and records an audit log for every issuance. The issuing engine reuses the core library and runs fully offline.
 
 ```
 User client (collects machine code locally)        Master license-master.exe

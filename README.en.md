@@ -1,6 +1,6 @@
-# Offline License-Key Verification System for Desktop Software
+# Hufu (虎符): Offline License-Key Verification System for Desktop Software
 
-A **fully offline, zero-dependency, cross-language** license verification system that provides **one-machine-one-key** activation for locally installed desktop software, preventing casual copying.
+**Hufu** is a fully offline, zero-dependency, cross-language license-key verification system that provides **one-machine-one-key** activation for locally installed desktop software, preventing casual copying.
 
 > **中文版**: [README.md](README.md)
 

@@ -1,4 +1,4 @@
-# License Key Verification System — User Guide
+# Hufu — User Guide
 
 > **中文版**: [使用说明](../使用说明.md)
 

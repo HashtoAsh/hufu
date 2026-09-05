@@ -32,7 +32,7 @@ This Wiki covers the typical scenario of "**verify at program startup; fall back
 
 ## 1. Overview
 
-The verification system consists of two parts:
+Hufu consists of two parts:
 
 | Component | Form | Purpose |
 |------|------|------|

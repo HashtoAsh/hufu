@@ -2,7 +2,7 @@
 
 > **中文版**: [integration](../integration.md)
 
-> **Project**: Standalone software license-key verification system
+> **Project**: Hufu (虎符) — standalone software license-key verification system
 > **Version**: v1.1
 > **Date**: 2026-08-26
 

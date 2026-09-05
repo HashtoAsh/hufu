@@ -1,4 +1,4 @@
-# Standalone Software License Key Verification System — Requirements Document
+# Hufu — Requirements Document
 
 > **中文版**: [需求](../需求.md)
 
@@ -11,7 +11,7 @@
 
 ## 1. Project Background
 
-A number of **local standalone software** products (with no networking capability, or which prefer not to depend on the network) currently lack **anti-forgery** and **anti-copy** measures. A **license key verification system** needs to be developed to achieve **one machine one key**, preventing the software from being freely copied to and used on other computers.
+A number of **local standalone software** products (with no networking capability, or which prefer not to depend on the network) currently lack **anti-forgery** and **anti-copy** measures. A **Hufu license-key verification system** needs to be developed to achieve **one machine one key**, preventing the software from being freely copied to and used on other computers.
 
 ### 1.1 Review of Major Issues in v1.0
 

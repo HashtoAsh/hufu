@@ -2,7 +2,7 @@
 
 > **中文版**: [母端调用规范](../母端调用规范.md)
 
-> **Project**: Standalone software license key verification system
+> **Project**: Hufu (虎符) — standalone software license-key verification system
 > **Version**: v1.1
 > **Audience**: Developers integrating the "device info collection → machine code → centralized license key issuing" flow into their own Master program (Rust)
 > **Date**: 2026-08-29

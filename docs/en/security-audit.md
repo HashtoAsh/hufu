@@ -2,7 +2,7 @@
 
 > **中文版**: [安全审计清单](../安全审计清单.md)
 
-> **Project**: Standalone software license-code verification system
+> **Project**: Hufu (虎符) — standalone software license-code verification system
 > **Version**: v1.1
 > **Audit Date**: 2026-08-29
 > **Audit Scope**: All crates (crypto/hwinfo/license/verify/ffi/generator-core) + generator + master side (apps/master)

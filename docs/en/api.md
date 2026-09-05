@@ -2,7 +2,7 @@
 
 > **中文版**: [api](../api.md)
 
-> **Project**: Offline single-machine software license key verification system
+> **Project**: Hufu (虎符) — offline single-machine software license-key verification system
 > **Version**: v1.2 (2026-09-01 update: added `ActivateLicense`; `VerifyLicense` changed to idempotent; payload version 1.2)
 > **Date**: 2026-08-26 (initial) / 2026-09-01 (update)
 
