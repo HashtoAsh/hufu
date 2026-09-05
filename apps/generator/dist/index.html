@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>激活码生成器</title>
+  <link rel="stylesheet" href="src/fluent.css" />
+</head>
+<body class="theme-light">
+  <!-- 标题栏（自定义拖拽区域） -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="titlebar-title">激活码生成器</div>
+    <div class="titlebar-controls">
+      <button class="titlebar-btn" id="btn-min" title="最小化">&#xE921;</button>
+      <button class="titlebar-btn" id="btn-close" title="关闭">&#xE8BB;</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- 导航栏 -->
+    <nav class="nav-view">
+      <button class="nav-item active" data-page="keys">
+        <span class="nav-icon">&#xE8D7;</span>
+        <span>密钥管理</span>
+      </button>
+      <button class="nav-item" data-page="issue">
+        <span class="nav-icon">&#xE7B8;</span>
+        <span>签发激活码</span>
+      </button>
+      <button class="nav-item" data-page="verify">
+        <span class="nav-icon">&#xE73E;</span>
+        <span>验证测试</span>
+      </button>
+      <div class="nav-footer">
+        <button class="nav-item" id="toggle-theme">
+          <span class="nav-icon" id="theme-icon">&#xE793;</span>
+          <span id="theme-label">深色模式</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- 主内容区 -->
+    <main class="content">
+      <!-- 密钥管理页 -->
+      <section class="page active" id="page-keys">
+        <h1 class="page-title">密钥管理</h1>
+        <p class="page-desc">生成新的 Ed25519 密钥对，或导入已加密的私钥文件。私钥文件用 Argon2id + AES-256-GCM 加密。</p>
+
+        <div class="card-grid">
+          <div class="card">
+            <h2 class="card-title">生成新密钥对</h2>
+            <div class="field">
+              <label class="field-label">密钥标识 (kid)</label>
+              <input class="textbox" id="gen-kid" type="text" placeholder="key_001" value="key_001" />
+            </div>
+            <div class="field">
+              <label class="field-label">加密口令</label>
+              <input class="textbox" id="gen-pass" type="password" placeholder="至少 8 位" />
+            </div>
+            <div class="field-row">
+              <button class="btn btn-primary" id="btn-generate">生成并导出私钥文件</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">导入私钥文件</h2>
+            <div class="field">
+              <label class="field-label">私钥文件</label>
+              <div class="file-pick">
+                <input class="textbox" id="imp-path" type="text" placeholder="选择 .lickey 文件" readonly />
+                <button class="btn btn-secondary" id="btn-pick-keyfile">浏览…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label">口令</label>
+              <input class="textbox" id="imp-pass" type="password" placeholder="导入口令" />
+            </div>
+            <div class="field-row">
+              <button class="btn btn-primary" id="btn-import">导入</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="key-status-card" hidden>
+          <h2 class="card-title">当前密钥</h2>
+          <div class="field">
+            <label class="field-label">kid</label>
+            <div class="value-box" id="cur-kid">—</div>
+          </div>
+          <div class="field">
+            <label class="field-label">公钥 (hex，用于注册到验证库)</label>
+            <div class="value-box mono" id="cur-pubkey">—</div>
+            <button class="btn btn-ghost btn-sm" id="btn-copy-pubkey">复制公钥</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 签发激活码页 -->
+      <section class="page" id="page-issue" hidden>
+        <h1 class="page-title">签发激活码</h1>
+        <p class="page-desc">根据用户提交的机器码签发激活码。机器码格式为 <code>board:disk</code> 的各维度哈希（主板 + 磁盘）。</p>
+
+        <div class="card">
+          <h2 class="card-title">签发信息</h2>
+          <div class="field">
+            <label class="field-label">应用标识 (app)</label>
+            <input class="textbox" id="issue-app" type="text" placeholder="software_a" value="software_a" />
+          </div>
+          <div class="field">
+            <label class="field-label">机器硬件码 (mid，紧凑格式 board:disk)</label>
+            <textarea class="textbox textarea" id="issue-mid" rows="2" placeholder="board_hash:disk_hash"></textarea>
+          </div>
+          <div class="field-row">
+            <div class="field grow">
+              <label class="field-label">过期日期</label>
+              <input class="textbox" id="issue-exp" type="date" />
+            </div>
+            <div class="field">
+              <label class="field-label">&nbsp;</label>
+              <label class="checkbox">
+                <input type="checkbox" id="issue-never" />
+                <span>永不过期</span>
+              </label>
+            </div>
+          </div>
+          <div class="field-row">
+            <button class="btn btn-primary" id="btn-issue">签发激活码</button>
+          </div>
+        </div>
+
+        <div class="card" id="issue-result-card" hidden>
+          <h2 class="card-title">激活码</h2>
+          <textarea class="textbox textarea mono" id="issue-result" rows="4" readonly></textarea>
+          <div class="field-row">
+            <button class="btn btn-secondary" id="btn-copy-license">复制激活码</button>
+            <button class="btn btn-ghost" id="btn-save-license">保存为文件…</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 验证测试页 -->
+      <section class="page" id="page-verify" hidden>
+        <h1 class="page-title">验证测试</h1>
+        <p class="page-desc">在此测试激活码验证流程。此页调用与客户端相同的验证逻辑。</p>
+
+        <div class="card">
+          <h2 class="card-title">本机机器码</h2>
+          <div class="field">
+            <label class="field-label">当前机器码（提交给管理员）</label>
+            <div class="value-box mono" id="local-machine-code">点击下方按钮生成</div>
+          </div>
+          <div class="field-row">
+            <button class="btn btn-secondary" id="btn-gen-mcode">生成机器码</button>
+            <button class="btn btn-ghost" id="btn-copy-mcode">复制</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">验证激活码</h2>
+          <div class="field">
+            <label class="field-label">激活码</label>
+            <textarea class="textbox textarea mono" id="verify-input" rows="3" placeholder="粘贴激活码"></textarea>
+          </div>
+          <div class="field-row">
+            <button class="btn btn-primary" id="btn-verify">验证</button>
+          </div>
+          <div class="result-banner" id="verify-result" hidden></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 信息条 -->
+  <div class="info-bar" id="info-bar" hidden>
+    <span class="info-icon" id="info-icon">&#xE946;</span>
+    <span class="info-text" id="info-text"></span>
+  </div>
+
+  <script src="src/main.js"></script>
+</body>
+</html>

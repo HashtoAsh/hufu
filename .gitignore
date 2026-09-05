@@ -4,11 +4,18 @@
 
 # ===== Node / Tauri 前端 =====
 apps/generator/node_modules/
-apps/generator/dist/
+# 注：apps/generator/dist 为前端源码（无构建步骤，Tauri 直接引用），需入库
 
 # Tauri 生成目录
 apps/generator/src-tauri/target/
 apps/generator/src-tauri/gen/
+
+# ===== 多语言示例构建产物（勿入库，修复评审 SMELL-06）=====
+examples/**/bin/
+examples/**/obj/
+examples/**/__pycache__/
+examples/**/node_modules/
+examples/**/target/
 
 # ===== 发布产物（CI 构建生成，不入库）=====
 /dist-release/

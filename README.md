@@ -38,7 +38,11 @@ cargo test -p lic-verify -p lic-e2e-tests -p license-master
 cargo build --release -p lic-ffi -p license-master -p license-generator
 ```
 
-> **注意**：生产构建验证库时必须设置 `LIC_STATE_SEED`（64 位 hex 随机值，状态密钥派生种子），未设置则回退内置默认值。种子一旦确定需保持稳定。
+> **注意（2026-09-01 起）**：release 构建**必须**设置 `LIC_STATE_SEED`（64 位 hex 随机值，状态密钥派生种子）——
+> 缺失时编译期断言将直接失败（不再回退公开默认值，见 `crates/verify/src/state_key.rs`）。种子一旦确定需保持稳定，
+> 且不得入库（示例：PowerShell 中 `$env:LIC_STATE_SEED=<64 位 hex>` 后再执行 `cargo build --release`）。
+>
+> 仓库不再内置 crates 源镜像配置；网络受限的贡献者可自行在用户级 `~/.cargo/config.toml` 配置镜像（如 rsproxy.cn）。
 
 ## 使用入口
 
@@ -50,6 +54,8 @@ cargo build --release -p lic-ffi -p license-master -p license-generator
 | [docs/api.md](docs/api.md) | C ABI + Rust API 参考 |
 | [docs/integration.md](docs/integration.md) | 分语言接入指南 |
 | [docs/开发进度.md](docs/开发进度.md) | 项目进度与验证记录 |
+| [docs/代码评审问题清单.md](docs/代码评审问题清单.md) | 评审问题清单与修复记录（P0~P3 已全部关闭） |
+| [docs/MIT开源发布清单.md](docs/MIT开源发布清单.md) | MIT 开源发布范围与核对清单 |
 
 ## 安全说明
 
