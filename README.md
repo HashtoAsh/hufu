@@ -53,9 +53,6 @@ cargo build --release -p lic-ffi -p license-master -p license-generator
 | [docs/母端调用规范.md](docs/母端调用规范.md) | 母端程序集成规范 |
 | [docs/api.md](docs/api.md) | C ABI + Rust API 参考 |
 | [docs/integration.md](docs/integration.md) | 分语言接入指南 |
-| [docs/开发进度.md](docs/开发进度.md) | 项目进度与验证记录 |
-| [docs/代码评审问题清单.md](docs/代码评审问题清单.md) | 评审问题清单与修复记录（P0~P3 已全部关闭） |
-| [docs/MIT开源发布清单.md](docs/MIT开源发布清单.md) | MIT 开源发布范围与核对清单 |
 
 ## 安全说明
 
