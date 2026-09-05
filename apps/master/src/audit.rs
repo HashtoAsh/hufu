@@ -1,4 +1,8 @@
 //! 审计日志：JSON Lines 追加写，天然防部分覆盖。
+//!
+//! 安全说明（修复评审 SMELL-09）：激活码是 bearer 凭证，日志不落明文，
+//! 仅存 SHA-256（`license_hash`）；需重发时用 `issue --force` 重新签发。
+//! `license` 字段仅用于读取 v1.1 之前写入的旧记录（兼容）。
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -8,14 +12,19 @@ use std::path::Path;
 pub struct AuditRecord {
     /// 签发时间（RFC 3339）
     pub ts: String,
+    /// 密钥标识（签发所用私钥的 kid）
+    pub kid: String,
     /// 应用标识
     pub app: String,
     /// 机器码 SHA-256（不存明文，保护设备隐私）
     pub mid_hash: String,
     /// 过期时间（Unix 秒，0 = 永不过期）
     pub exp: u64,
-    /// 激活码全文（便于售后核对）
-    pub license: String,
+    /// 激活码 SHA-256（替代明文全文，v1.2 起写入）
+    pub license_hash: Option<String>,
+    /// 旧版审计遗留的激活码全文（仅读取兼容，新记录不写入）
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub license: Option<String>,
 }
 
 /// 追加一条记录（JSON Lines，每行一个 JSON 对象）。
@@ -46,13 +55,14 @@ pub fn read_all(path: &Path) -> Result<Vec<AuditRecord>, String> {
         .collect()
 }
 
-/// 查找同一 app + 机器码是否已签发过（重复签发提醒）。
+/// 查找同一 kid + app + 机器码是否已签发过（重复签发提醒）。
 pub fn find_existing(
     path: &Path,
+    kid: &str,
     app: &str,
     mid_hash: &str,
 ) -> Result<Option<AuditRecord>, String> {
     Ok(read_all(path)?
         .into_iter()
-        .find(|r| r.app == app && r.mid_hash == mid_hash))
+        .find(|r| r.kid == kid && r.app == app && r.mid_hash == mid_hash))
 }

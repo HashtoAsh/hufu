@@ -85,7 +85,7 @@ impl std::fmt::Display for MasterError {
             MasterError::Duplicate(mid_hash) => {
                 write!(
                     f,
-                    "该机器码已签发过激活码（mid_hash={mid_hash:?}），如需重签请确认"
+                    "该机器码已签发过激活码（mid_hash={mid_hash:?}）；确需重发请使用 --force"
                 )
             }
             MasterError::KeyStore(e) => write!(f, "密钥错误: {e}"),
@@ -165,13 +165,16 @@ impl MasterService {
     ///
     /// - `machine_code`：客户端提交的紧凑硬件码 `board_hash:disk_hash`
     /// - `exp`：过期时间 Unix 秒，`0` = 永不过期
+    /// - `allow_dup`：允许跳过「同 kid+app+机器码」重复签发拦截
+    ///   （`--force` 重发场景；审计只存激活码指纹，无法据此重发原文，需重新签发）
     ///
-    /// 校验 → 查重 → 签发 → 写审计。
+    /// 校验 → 查重 → 签发 → 写审计（审计不落激活码明文，修复评审 SMELL-09）。
     pub fn issue(
         &self,
         app: &str,
         machine_code: &str,
         exp: u64,
+        allow_dup: bool,
     ) -> Result<IssuedLicense, MasterError> {
         let guard = self.key.lock().unwrap();
         let loaded = guard.as_ref().ok_or(MasterError::NotUnlocked)?;
@@ -189,13 +192,22 @@ impl MasterService {
                 "机器码格式不正确（应为 board_hash:disk_hash，各 32 位 hex）".into(),
             )
         })?;
+        // fail-closed（修复评审 SEC-01）：主板维度缺失的机器码直接拒绝签发，
+        // 否则签出的激活码在客户端永远无法通过验证
+        if hw.board.is_none() {
+            return Err(MasterError::InvalidInput(
+                "机器码缺少主板维度（board_hash 不能为空）".into(),
+            ));
+        }
 
-        // 重复签发拦截（同一 app + 机器码）
+        // 重复签发拦截（同一 kid + app + 机器码）；--force 时跳过（重发场景）
         let mid_hash = hash_mid(mid);
-        if let Some(dup) =
-            find_existing(&self.config.audit_path, app, &mid_hash).map_err(MasterError::Audit)?
-        {
-            return Err(MasterError::Duplicate(dup.mid_hash));
+        if !allow_dup {
+            if let Some(dup) = find_existing(&self.config.audit_path, &loaded.kid, app, &mid_hash)
+                .map_err(MasterError::Audit)?
+            {
+                return Err(MasterError::Duplicate(dup.mid_hash));
+            }
         }
 
         let signed = do_issue(&loaded.secret, &loaded.kid, app, &hw, exp);
@@ -203,10 +215,12 @@ impl MasterService {
 
         let rec = AuditRecord {
             ts: chrono::Local::now().to_rfc3339(),
+            kid: loaded.kid.clone(),
             app: app.to_string(),
             mid_hash,
             exp,
-            license: license.clone(),
+            license_hash: Some(hash_license(&license)),
+            license: None,
         };
         append(&self.config.audit_path, &rec).map_err(MasterError::Audit)?;
 
@@ -227,15 +241,8 @@ impl MasterService {
         let mut registry = PublicKeyRegistry::new();
         registry.add(loaded.kid.clone(), loaded.public);
 
-        // 每次验证用独立状态目录，避免同机重复验证触发重放误报
-        let state_dir = std::env::temp_dir().join(format!(
-            "master_verify_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+        // verify 幂等（修复评审 FUN-01 后不消费 nonce），状态目录可复用
+        let state_dir = std::env::temp_dir().join("license_master_verify");
         let mut verifier = Verifier::new(&state_dir, registry).map_err(MasterError::Verify)?;
         verifier
             .verify(license, Some(&hw))
@@ -250,7 +257,16 @@ impl MasterService {
 
 /// 机器码哈希（审计用，不存明文）。
 pub fn hash_mid(mid: &str) -> String {
+    sha256_hex(mid.as_bytes())
+}
+
+/// 激活码哈希（审计用，不存明文全文——激活码为 bearer 凭证，修复评审 SMELL-09）。
+pub fn hash_license(license: &str) -> String {
+    sha256_hex(license.as_bytes())
+}
+
+fn sha256_hex(data: &[u8]) -> String {
     let mut h = Sha256::new();
-    h.update(mid.as_bytes());
+    h.update(data);
     hex::encode(h.finalize())
 }

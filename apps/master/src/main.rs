@@ -1,9 +1,11 @@
 //! 母端集中式签发 CLI。
 //!
+//! 口令一律经环境变量 `MASTER_KEY_PASS` 提供（不在命令行明文传入，防进程列表/历史泄露）。
+//!
 //! 用法示例：
-//!   license-master init  --kid key_001 --dir ./keys          # 口令经 MASTER_KEY_PASS 或 --pass
+//!   license-master init  --kid key_001 --dir ./keys
 //!   license-master issue --app software_a --mid board:disk --never
-//!   license-master issue --app software_a --mid board:disk --days 365
+//!   license-master issue --app software_a --mid board:disk --days 365 --force   # 重发
 //!   license-master verify --license <code> --mid board:disk
 //!   license-master audit
 
@@ -34,9 +36,6 @@ enum Cmd {
         /// 私钥目录
         #[arg(long, default_value = DEFAULT_DIR)]
         dir: PathBuf,
-        /// 口令（不传则读环境变量 MASTER_KEY_PASS）
-        #[arg(long)]
-        pass: Option<String>,
     },
     /// 签发激活码
     Issue {
@@ -55,15 +54,15 @@ enum Cmd {
         /// 自今天起 N 天后过期
         #[arg(long)]
         days: Option<u64>,
+        /// 跳过「同 kid+app+机器码」重复签发拦截（重发场景，需人工确认）
+        #[arg(long)]
+        force: bool,
         /// 密钥标识
         #[arg(long, default_value = DEFAULT_KID)]
         kid: String,
         /// 私钥目录
         #[arg(long, default_value = DEFAULT_DIR)]
         dir: PathBuf,
-        /// 口令（不传则读环境变量 MASTER_KEY_PASS）
-        #[arg(long)]
-        pass: Option<String>,
     },
     /// 本地自检验证激活码
     Verify {
@@ -79,9 +78,6 @@ enum Cmd {
         /// 私钥目录
         #[arg(long, default_value = DEFAULT_DIR)]
         dir: PathBuf,
-        /// 口令（不传则读环境变量 MASTER_KEY_PASS）
-        #[arg(long)]
-        pass: Option<String>,
     },
     /// 查看签发审计记录
     Audit {
@@ -104,10 +100,10 @@ fn main() {
 
 fn run(cli: Cli) -> Result<(), MasterError> {
     match cli.cmd {
-        Cmd::Init { kid, dir, pass } => {
+        Cmd::Init { kid, dir } => {
             let cfg = make_config(&dir, &kid);
             let svc = MasterService::new(cfg);
-            let pass = resolve_password(pass.as_deref())?;
+            let pass = resolve_password()?;
             let pub_hex = svc.init_keys(&pass)?;
             println!(
                 "密钥已生成并加密保存: {}",
@@ -123,16 +119,19 @@ fn run(cli: Cli) -> Result<(), MasterError> {
             exp,
             never,
             days,
+            force,
             kid,
             dir,
-            pass,
         } => {
             let exp = resolve_exp(exp, never, days)?;
             let cfg = make_config(&dir, &kid);
             let svc = MasterService::new(cfg);
-            let pass = resolve_password(pass.as_deref())?;
+            let pass = resolve_password()?;
             svc.unlock(&pass)?;
-            let issued = svc.issue(&app, &mid, exp)?;
+            let issued = svc.issue(&app, &mid, exp, force)?;
+            if force {
+                println!("[force] 已跳过重复签发拦截（重发确认）。");
+            }
             println!(
                 "签发成功 (kid={}, app={}, exp={})",
                 issued.kid,
@@ -147,11 +146,10 @@ fn run(cli: Cli) -> Result<(), MasterError> {
             mid,
             kid,
             dir,
-            pass,
         } => {
             let cfg = make_config(&dir, &kid);
             let svc = MasterService::new(cfg);
-            let pass = resolve_password(pass.as_deref())?;
+            let pass = resolve_password()?;
             svc.unlock(&pass)?;
             let verified = svc.verify(&license, &mid)?;
             println!("验证通过 ✓ (app={})", verified.license.app);
@@ -167,9 +165,15 @@ fn run(cli: Cli) -> Result<(), MasterError> {
             }
             println!("共 {} 条签发记录:", recs.len());
             for r in &recs {
+                // 新记录展示激活码指纹；旧记录（v1.1 前）展示遗留全文
+                let code = match (&r.license_hash, &r.license) {
+                    (Some(h), _) => format!("license_hash={h}"),
+                    (None, Some(legacy)) => format!("license={legacy}"),
+                    (None, None) => "license=(无)".to_string(),
+                };
                 println!(
-                    "  {} | app={} | exp={} | mid={} | license={}",
-                    r.ts, r.app, r.exp, r.mid_hash, r.license
+                    "  {} | kid={} | app={} | exp={} | mid={} | {code}",
+                    r.ts, r.kid, r.app, r.exp, r.mid_hash
                 );
             }
             Ok(())
@@ -185,31 +189,37 @@ fn make_config(dir: &Path, kid: &str) -> MasterConfig {
     }
 }
 
-/// 口令来源：--pass > 环境变量 MASTER_KEY_PASS。均无则报错（口令不硬编码）。
-fn resolve_password(cli: Option<&str>) -> Result<Zeroizing<String>, MasterError> {
-    if let Some(p) = cli {
-        if !p.is_empty() {
-            return Ok(Zeroizing::new(p.to_string()));
-        }
-    }
+/// 口令来源：仅环境变量 `MASTER_KEY_PASS`（拒绝命令行明文，修复评审 SMELL-08）。
+fn resolve_password() -> Result<Zeroizing<String>, MasterError> {
     match std::env::var(PASS_ENV) {
         Ok(p) if !p.is_empty() => Ok(Zeroizing::new(p)),
         _ => Err(MasterError::InvalidInput(
-            "未提供口令：请设置环境变量 MASTER_KEY_PASS，或使用 --pass".into(),
+            "未提供口令：请设置环境变量 MASTER_KEY_PASS".into(),
         )),
     }
 }
 
-/// 过期策略：--exp > --days > --never，必须显式指定其一。
+/// 过期策略：--exp > --days > --never，必须显式指定其一；
+/// `--exp` 为过去时间会被拒绝（修复评审 FUN-05）。
 fn resolve_exp(exp: Option<u64>, never: bool, days: Option<u64>) -> Result<u64, MasterError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|n| n.as_secs())
+        .unwrap_or(0);
     match (exp, days, never) {
-        (Some(e), _, _) => Ok(e),
+        (Some(e), _, _) => {
+            if e != 0 && e < now {
+                return Err(MasterError::InvalidInput(format!(
+                    "--exp 为过去时间（{e} < 当前 {now}），无法签发已过期激活码"
+                )));
+            }
+            Ok(e)
+        }
         (None, Some(d), _) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|n| n.as_secs())
-                .unwrap_or(0);
-            Ok(now + d * 86_400)
+            // 溢出保护：天数过大时 checked_add 拒绝（release 下不静默回绕）
+            d.checked_mul(86_400)
+                .and_then(|secs| now.checked_add(secs))
+                .ok_or_else(|| MasterError::InvalidInput("过期天数过大（溢出）".into()))
         }
         (None, None, true) => Ok(0),
         (None, None, false) => Err(MasterError::InvalidInput(
@@ -222,6 +232,6 @@ fn exp_display(exp: u64) -> String {
     if exp == 0 {
         "永不过期".to_string()
     } else {
-        format!("{exp}（{}）", exp)
+        format!("{exp}")
     }
 }

@@ -9,6 +9,7 @@ use lic_verify::{PublicKeyRegistry, Verifier};
 use once_cell::sync::Lazy;
 use serde::Serialize;
 use std::sync::Mutex;
+use zeroize::Zeroizing;
 
 /// 已加载的密钥（私钥保留在内存，不持久化到前端）。
 struct LoadedKey {
@@ -40,7 +41,9 @@ fn generate_and_save_keypair(
     path: String,
 ) -> Result<KeyInfo, String> {
     let gen = generate_keypair(&kid);
-    let blob = save_keyfile(&kid, &gen.secret, password.as_bytes()).map_err(|e| e.to_string())?;
+    // 口令用毕即清零（修复评审 SMELL-11）
+    let pass = Zeroizing::new(password);
+    let blob = save_keyfile(&kid, &gen.secret, pass.as_bytes()).map_err(|e| e.to_string())?;
     std::fs::write(&path, &blob).map_err(|e| e.to_string())?;
 
     let info = KeyInfo {
@@ -58,7 +61,9 @@ fn generate_and_save_keypair(
 #[tauri::command]
 fn load_keypair(path: String, password: String) -> Result<KeyInfo, String> {
     let blob = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let (kid, secret) = load_keyfile(&blob, password.as_bytes()).map_err(|e| e.to_string())?;
+    // 口令用毕即清零（修复评审 SMELL-11）
+    let pass = Zeroizing::new(password);
+    let (kid, secret) = load_keyfile(&blob, pass.as_bytes()).map_err(|e| e.to_string())?;
     let public = secret.public();
     let info = KeyInfo {
         kid: kid.clone(),
@@ -93,7 +98,8 @@ fn test_verify(license_key: String) -> Result<VerifyInfo, String> {
     let guard = KEY.lock().unwrap();
     let loaded = guard.as_ref().ok_or("未加载密钥")?;
 
-    // 用当前公钥构造验证器，状态目录使用临时目录
+    // 用当前公钥构造验证器；verify 幂等（修复评审 FUN-01），
+    // 同一激活码可重复测试，状态目录可复用
     let state_dir = std::env::temp_dir().join("license_generator_verify");
     let mut registry = PublicKeyRegistry::new();
     registry.add(loaded.kid.clone(), loaded.public);

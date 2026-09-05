@@ -25,6 +25,7 @@ lic-generator-core = { path = "../../../crates/generator-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 once_cell = "1"
+zeroize = { workspace = true }
 
 [features]
 default = ["custom-protocol"]
