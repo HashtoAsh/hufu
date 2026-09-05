@@ -20,11 +20,14 @@ import (
 func getMachineCode() (string, error) {
 	buf := C.malloc(C.size_t(256))
 	defer C.free(buf)
-	n := C.GenerateMachineCode((*C.char)(buf), C.int(256))
+	// GenerateMachineCodeEx 输出紧凑机器码（board_hash:disk_hash），
+	// 供提交给管理员签发，可直接作为母端 license-master issue --mid 参数。
+	n := C.GenerateMachineCodeEx((*C.char)(buf), C.int(256))
 	if n < 0 {
 		return "", fmt.Errorf("生成机器码失败")
 	}
-	return C.GoStringN((*C.char)(buf), n), nil
+	// n 为写入字节数（含结尾 '\0'），取 n-1 字节避免把 NUL 带进字符串
+	return C.GoStringN((*C.char)(buf), C.int(n-1)), nil
 }
 
 func verify(key string) int {
@@ -41,7 +44,7 @@ func main() {
 		return
 	}
 	fmt.Println("本机机器码:", code)
-	fmt.Println("请将机器码提交给管理员获取激活码。")
+	fmt.Println("请将机器码提交给管理员获取激活码（紧凑格式，可直接作为母端 license-master issue --mid 参数）。")
 
 	fmt.Print("请输入激活码（回车跳过）: ")
 	var key string

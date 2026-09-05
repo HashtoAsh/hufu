@@ -14,7 +14,9 @@ import java.util.Scanner;
 public class VerifyExample {
 
     public interface LicenseVerify extends Library {
-        int GenerateMachineCode(byte[] outBuffer, int bufferSize);
+        // 生成紧凑机器码（board_hash:disk_hash），供提交给管理员签发，可直接作为母端 license-master issue --mid 参数。
+        // 注：GenerateMachineCode 的 64 位全码仅用于展示/核对，不适合直接提交签发。
+        int GenerateMachineCodeEx(byte[] outBuffer, int bufferSize);
         int VerifyLicense(String licenseKey, String machineCode);
         int GetLastErrorMsg(byte[] outBuffer, int bufferSize);
     }
@@ -31,7 +33,7 @@ public class VerifyExample {
         System.out.println("=== 激活码验证示例 (Java) ===");
 
         byte[] buf = new byte[256];
-        int n = lib.GenerateMachineCode(buf, buf.length);
+        int n = lib.GenerateMachineCodeEx(buf, buf.length);
         if (n < 0) {
             byte[] err = new byte[512];
             lib.GetLastErrorMsg(err, err.length);
@@ -40,7 +42,7 @@ public class VerifyExample {
         }
         String code = readCString(buf);
         System.out.println("本机机器码: " + code);
-        System.out.println("请将机器码提交给管理员获取激活码。");
+        System.out.println("请将机器码提交给管理员获取激活码（紧凑格式，可直接作为母端 license-master issue --mid 参数）。");
 
         Scanner sc = new Scanner(System.in, "UTF-8");
         System.out.print("请输入激活码（回车跳过）: ");

@@ -8,8 +8,10 @@ public static class LicenseVerify
 {
     private const string LibName = "license_verify.dll";
 
+    // 生成紧凑机器码（board_hash:disk_hash），供提交给管理员签发，可直接作为母端 license-master issue --mid 参数。
+    // 注：GenerateMachineCode 的 64 位全码仅用于展示/核对，不适合直接提交签发。
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    private static extern int GenerateMachineCode(StringBuilder outBuffer, int bufferSize);
+    private static extern int GenerateMachineCodeEx(StringBuilder outBuffer, int bufferSize);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int VerifyLicense(string licenseKey, string? machineCode);
@@ -23,7 +25,7 @@ public static class LicenseVerify
     public static string GetMachineCode()
     {
         var sb = new StringBuilder(256);
-        int len = GenerateMachineCode(sb, sb.Capacity);
+        int len = GenerateMachineCodeEx(sb, sb.Capacity);
         if (len < 0) throw new Exception("生成机器码失败: " + GetError());
         return sb.ToString(0, len - 1);
     }
@@ -47,7 +49,7 @@ public static class LicenseVerify
         {
             string code = GetMachineCode();
             Console.WriteLine($"本机机器码: {code}");
-            Console.WriteLine("请将机器码提交给管理员获取激活码。");
+            Console.WriteLine("请将机器码提交给管理员获取激活码（紧凑格式，可直接作为母端 license-master issue --mid 参数）。");
         }
         catch (Exception e) { Console.WriteLine(e.Message); }
 

@@ -21,9 +21,9 @@ def load_lib():
 def main():
     lib = load_lib()
 
-    # 生成机器码
+    # 生成紧凑机器码（board_hash:disk_hash，供提交给管理员签发；可直接作为母端 license-master issue --mid 参数）
     buf = create_string_buffer(256)
-    n = lib.GenerateMachineCode(buf, 256)
+    n = lib.GenerateMachineCodeEx(buf, 256)
     if n < 0:
         err = get_error(lib)
         print("生成机器码失败:", err)
@@ -31,7 +31,7 @@ def main():
     machine_code = buf.value.decode()
     print("=== 激活码验证示例 (Python) ===")
     print("本机机器码:", machine_code)
-    print("请将机器码提交给管理员获取激活码。")
+    print("请将机器码提交给管理员获取激活码（紧凑格式，可直接作为母端 license-master issue --mid 参数）。")
 
     key = input("请输入激活码（回车跳过）: ").strip()
     if not key:

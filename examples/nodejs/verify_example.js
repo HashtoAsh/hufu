@@ -9,7 +9,8 @@ const libPath = path.join(__dirname, 'license_verify.dll');
 const lib = koffi.load(libPath);
 
 // 声明 C ABI
-const GenerateMachineCode = lib.func('int GenerateMachineCode(char* outBuffer, int bufferSize)');
+// 生成紧凑机器码（board_hash:disk_hash），供提交给管理员签发，可直接作为母端 license-master issue --mid 参数
+const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(char* outBuffer, int bufferSize)');
 const VerifyLicense = lib.func('int VerifyLicense(const char* licenseKey, const char* machineCode)');
 const GetLastErrorMsg = lib.func('int GetLastErrorMsg(char* outBuffer, int bufferSize)');
 
@@ -21,7 +22,7 @@ function getError() {
 
 function getMachineCode() {
   const buf = Buffer.alloc(256);
-  const n = GenerateMachineCode(buf, 256);
+  const n = GenerateMachineCodeEx(buf, 256);
   if (n < 0) throw new Error('生成机器码失败: ' + getError());
   return buf.readCString(0);
 }
@@ -31,7 +32,7 @@ async function main() {
   try {
     const code = getMachineCode();
     console.log('本机机器码:', code);
-    console.log('请将机器码提交给管理员获取激活码。');
+    console.log('请将机器码提交给管理员获取激活码（紧凑格式，可直接作为母端 license-master issue --mid 参数）。');
   } catch (e) { console.log(e.message); return; }
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
