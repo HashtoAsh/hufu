@@ -1,5 +1,7 @@
 # 集成指南
 
+> **English**: [integration.md](en/integration.md)
+
 > **项目**: 单机软件激活码验证系统
 > **版本**: v1.1
 > **日期**: 2026-08-26

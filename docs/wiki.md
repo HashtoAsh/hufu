@@ -1,5 +1,7 @@
 # 验证码验证接入 Wiki
 
+> **English**: [wiki.md](en/wiki.md)
+
 > **适用读者**：需要在自己的软件中接入激活码验证的开发者
 > **版本**：v1.1
 > **平台**：Windows（Linux/macOS 见文末说明）

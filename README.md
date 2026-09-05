@@ -1,5 +1,7 @@
 # 单机软件激活码验证系统
 
+> **English**: [README.en.md](README.en.md)
+
 一套**离线、零依赖、跨语言**的激活码验证系统，为本地单机软件提供「一机一码」授权，防止软件被随意复制。
 
 - **验证库**：单一 `.dll/.so/.dylib`（C ABI），零外部依赖，供 C#/Python/Go/Node.js/Java/Delphi/Rust 等任意语言调用
@@ -22,7 +24,7 @@
 │   ├── generator/     # Tauri 生成器桌面应用
 │   └── master/        # 母端集中签发 CLI（license-master.exe）
 ├── examples/          # 多语言调用示例（C#/Python/Go/Node/Java/Delphi/Rust）
-├── docs/              # 全部文档（需求/技术/API/集成/母端/审计/进度）
+├── docs/              # 全部文档（中文；docs/en 英文镜像）
 └── dist-release/      # 发布产物（二进制 + 文档 + 示例 + 校验和）
 ```
 
