@@ -1,8 +1,8 @@
 # API 文档
 
 > **项目**: 单机软件激活码验证系统
-> **版本**: v1.1
-> **日期**: 2026-08-26
+> **版本**: v1.2（2026-09-01 更新：新增 `ActivateLicense`、`VerifyLicense` 改为幂等、载荷版本 1.2）
+> **日期**: 2026-08-26（初版）/ 2026-09-01（更新）
 
 本文档覆盖两套接口：
 
@@ -20,9 +20,10 @@
   - [1.4 函数：GenerateMachineCode](#14-函数generatemachinecode)
   - [1.5 函数：GenerateMachineCodeEx](#15-函数generatemachinecodeex)
   - [1.6 函数：VerifyLicense](#16-函数verifylicense)
-  - [1.7 函数：VerifyLicenseFile](#17-函数verifylicensefile)
-  - [1.8 函数：GetLastErrorMsg](#18-函数getlasterrormsg)
-  - [1.9 典型调用流程](#19-典型调用流程)
+  - [1.7 函数：ActivateLicense](#17-函数activatelicense)
+  - [1.8 函数：VerifyLicenseFile](#18-函数verifylicensefile)
+  - [1.9 函数：GetLastErrorMsg](#19-函数getlasterrormsg)
+  - [1.10 典型调用流程](#110-典型调用流程)
 - [2. Rust Crate API](#2-rust-crate-api)
   - [2.1 lic-crypto](#21-lic-crypto)
   - [2.2 lic-hwinfo](#22-lic-hwinfo)
@@ -55,13 +56,15 @@
 | 返回码 | 常量名 | 含义 |
 |:------:|--------|------|
 | `1` | `OK` | 验证通过 |
-| `0` | `NOT_ACTIVATED` | 未激活（未传入有效激活码） |
-| `-1` | `MACHINE_MISMATCH` | 机器不匹配（硬件码低于阈值） |
+| `0` | `NOT_ACTIVATED` | 未激活——未提供激活码（空/空白）、激活码文件缺失或内容为空（2026-09-01 起真正实现，修复评审 FUN-02） |
+| `-1` | `MACHINE_MISMATCH` | 机器不匹配（硬件码低于阈值，或主板维度缺失 fail-closed） |
 | `-2` | `BAD_SIGNATURE` | 签名无效（激活码被篡改或公钥不匹配） |
 | `-3` | `EXPIRED` | 激活码已过期 |
-| `-4` | `REPLAY` | 重放检测（同一激活码已被使用过） |
+| `-4` | `REPLAY` | 重放检测——**仅 `ActivateLicense` 返回**（同一激活码重复激活） |
 | `-5` | `STATE_ERROR` | 状态文件异常（防回滚/重放防护出错） |
 | `-100` | `OTHER` | 其他错误（解码失败、硬件采集失败等） |
+
+> **2026-09-01 语义更新（修复评审 FUN-01）**：`VerifyLicense` 为**幂等校验**，同一激活码可无限次重复验证通过，不再返回 `-4`；`-4` 仅由一次性激活接口 `ActivateLicense` 返回。
 
 ### 1.3 环境变量配置
 
@@ -74,6 +77,10 @@
 | `LIC_VERIFY_STATE_DIR` | 状态文件目录 | 绝对路径 | `C:\ProgramData\myapp\lic` |
 
 **公钥优先级**：`LIC_VERIFY_KEYS`（运行时）> `LIC_EMBED_PUBLIC_KEYS`（编译期）。
+
+> **进程内缓存**（2026-09-01，修复评审 SMELL-01/02）：验证库以进程级单例缓存验证器（含公钥注册表与状态目录），
+> 环境变量在**进程内首次调用**时读取一次并复用；同一进程内多线程调用被 Mutex 串行化。
+> 如需切换公钥/状态目录，请重启宿主进程。
 
 **状态目录默认值**：
 - Windows: `%PROGRAMDATA%\license_verify\`
@@ -167,7 +174,7 @@ int VerifyLicense(const char* licenseKey, const char* machineCode);
 | 参数 | 类型 | 方向 | 说明 |
 |------|------|:----:|------|
 | `licenseKey` | `const char*` | 输入 | 激活码字符串（Base64 编码），不可为 NULL |
-| `machineCode` | `const char*` | 输入 | 预留参数，传 NULL 即可（库内部自动采集当前机器硬件码） |
+| `machineCode` | `const char*` | 输入 | 当前机器码（紧凑格式 `board_hash:disk_hash`，即 `GenerateMachineCodeEx` 输出）；可为 NULL——由库内部采集。传非空紧凑码可跳过库内重复采集（修复评审 SMELL-01） |
 
 **返回值**
 
@@ -175,13 +182,39 @@ int VerifyLicense(const char* licenseKey, const char* machineCode);
 
 **说明**
 
-- 验证流程：解码 → 验签 → 时间校验 → 硬件码模糊匹配 → 重放检测 → 防回滚检查。
-- 首次验证成功后，激活码的 nonce 会写入状态目录的 nonce 池；同一激活码再次验证将返回 `-4`（REPLAY）。
+- 验证流程：解码 → 载荷版本校验 → 验签 → 时间校验 → 防回滚检查 → 硬件码模糊匹配（fail-closed）。
+- **幂等**：不消费 nonce，同一激活码可重复验证通过，适用于「每次启动验证」。
 - 若系统时钟被回拨超过 7 天，返回 `-5`（STATE_ERROR）。
+- 若需要「激活一次后由宿主自行记录状态」，请使用 [1.7 ActivateLicense](#17-函数activatelicense)。
 
-### 1.7 函数：VerifyLicenseFile
+### 1.7 函数：ActivateLicense
+
+一次性激活：与 `VerifyLicense` 校验逻辑相同，但验证通过后将 nonce 写入本地池；同一激活码重复激活返回 `-4`（REPLAY）。
+
+```c
+int ActivateLicense(const char* licenseKey, const char* machineCode);
+```
+
+**参数**
+
+| 参数 | 类型 | 方向 | 说明 |
+|------|------|:----:|------|
+| `licenseKey` | `const char*` | 输入 | 激活码字符串（Base64 编码），不可为 NULL |
+| `machineCode` | `const char*` | 输入 | 当前机器码（紧凑格式 `board_hash:disk_hash`，即 `GenerateMachineCodeEx` 输出）；可为 NULL——由库内部采集。传非空紧凑码可跳过库内重复采集（修复评审 SMELL-01） |
+
+**返回值**
+
+见 [1.2 返回码约定](#12-返回码约定)。
+
+**说明**
+
+- 适用于「激活一次后由宿主自行记录激活状态」的集成方式；常规「每次启动验证」请使用 `VerifyLicense`。
+- nonce 池上限 1024 条（LRU 淘汰），持久化于状态目录 `nonce_pool.bin`（AES-256-GCM 加密）。
+
+### 1.8 函数：VerifyLicenseFile
 
 从文件读取激活码并验证。文件内容应为单行 Base64 字符串（首尾空白自动去除）。
+**文件不存在或内容为空按「未激活」处理（返回 `0`）**——适用于「宿主从未激活过」的判别（修复评审 FUN-02）。
 
 ```c
 int VerifyLicenseFile(const char* filePath);
@@ -197,7 +230,7 @@ int VerifyLicenseFile(const char* filePath);
 
 见 [1.2 返回码约定](#12-返回码约定)。
 
-### 1.8 函数：GetLastErrorMsg
+### 1.9 函数：GetLastErrorMsg
 
 获取当前线程最近一次错误的描述。线程本地存储，线程安全。
 
@@ -219,7 +252,7 @@ int GetLastErrorMsg(char* outBuffer, int bufferSize);
 
 **调用时机**：在 `GenerateMachineCode` / `VerifyLicense` / `VerifyLicenseFile` 返回非 `1` 后立即调用。错误信息会被下一次调用覆盖。
 
-### 1.9 典型调用流程
+### 1.10 典型调用流程
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -241,9 +274,9 @@ int GetLastErrorMsg(char* outBuffer, int bufferSize);
 │                                                   │
 │  VerifyLicenseFile("license.key")                 │
 │      ↓                                            │
-│  返回 1 → 正常运行                                  │
-│  返回 -4 → 激活码已被使用（重放），需重新激活        │
-│  返回 -1 → 机器硬件变更超过阈值，需重新激活          │
+│  返回 1 → 正常运行（幂等，可每次启动调用）          │
+│  返回 -1 → 机器硬件变更（主板更换），需重新激活      │
+│  返回 -3 → 激活码已过期，需重新签发                 │
 └─────────────────────────────────────────────────┘
 ```
 
@@ -351,7 +384,7 @@ pub fn fuzzy_match(
 ) -> HardwareMatch;
 ```
 
-权重说明：主板（0.7）+ 磁盘（0.3）。主板与 CPU 物理绑定（换主板即换 CPU），作为主维度，主板变更即触发新机器判定；磁盘可单独升级，变更不影响匹配。
+权重说明（fail-closed，2026-09-01 更新）：主板（0.7）+ 磁盘（0.3）。主板与 CPU 物理绑定（换主板即换 CPU），作为主维度——**主板任一方缺失直接判不匹配（与阈值无关）**；磁盘可单独升级，变更不影响匹配。
 
 ### 2.3 lic-license
 
@@ -366,9 +399,9 @@ lic-license = { path = "../crates/license" }
 
 ```rust
 pub struct License {
-    pub ver: String,   // 载荷版本，当前 "1.1"
+    pub ver: String,   // 载荷版本，当前 "1.2"（v1.2 = 确定性 JSON 签名方案）
     pub kid: String,   // 密钥标识
-    pub mid: String,   // 机器硬件码紧凑格式
+    pub mid: String,   // 机器硬件码紧凑格式 board_hash:disk_hash
     pub app: String,   // 应用标识
     pub iat: u64,      // 签发时间（Unix 秒）
     pub exp: u64,      // 过期时间（Unix 秒，0=永不过期）
@@ -408,11 +441,11 @@ impl SignedLicense {
 }
 ```
 
-签名覆盖字段（字典序拼接）：`app` + `exp` + `iat` + `kid` + `mid` + `nonce` + `ver`。
+签名覆盖（v1.2 起）：License 全部字段的**确定性 JSON 序列化**（serde 按声明顺序输出，`sig` 不参与；新增字段自动被签名覆盖）。
 
 ### 2.4 lic-verify
 
-验证引擎：组合验签、硬件码匹配、时间校验、重放防护、防回滚。
+验证引擎：组合验签、硬件码匹配（fail-closed）、时间校验、防回滚；`verify` 幂等 / `activate` 一次性。
 
 ```toml
 [dependencies]
@@ -437,7 +470,11 @@ impl Verifier {
     pub fn new(state_dir: impl AsRef<Path>, keys: PublicKeyRegistry)
         -> Result<Self, VerifyError>;
     pub fn with_threshold(self, threshold: f64) -> Self;
+    /// 幂等校验：可重复调用（每次启动验证），不消费 nonce
     pub fn verify(&mut self, license_key: &str, machine_code: Option<&HardwareCode>)
+        -> Result<SignedLicense, VerifyError>;
+    /// 一次性激活：验证通过后消费 nonce，重复激活返回 ReplayDetected
+    pub fn activate(&mut self, license_key: &str, machine_code: Option<&HardwareCode>)
         -> Result<SignedLicense, VerifyError>;
 }
 ```
@@ -448,12 +485,12 @@ impl Verifier {
 
 ```rust
 pub enum VerifyError {
-    BadLicense(String),      // 解码失败
+    BadLicense(String),      // 解码失败 / 载荷版本不支持
     UnknownKid,              // 未知密钥标识
     BadSignature,            // 签名无效
     NotYetValid,             // 尚未生效
     Expired,                 // 已过期
-    ReplayDetected,          // 重放
+    ReplayDetected,          // 重放（仅 activate 返回）
     MachineMismatch,         // 机器不匹配
     BadHardwareCode,         // 硬件码格式错误
     CollectFailed(String),   // 硬件采集失败
@@ -513,7 +550,7 @@ pub fn parse_hardware_code(mid: &str) -> Result<HardwareCode, KeyStoreError>;
 
 ```json
 {
-  "ver": "1.1",
+  "ver": "1.2",
   "kid": "key_001",
   "mid": "a1b2...:c3d4...",
   "app": "software_a",
@@ -526,14 +563,14 @@ pub fn parse_hardware_code(mid: &str) -> Result<HardwareCode, KeyStoreError>;
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `ver` | string | 载荷版本 |
+| `ver` | string | 载荷版本，当前 `"1.2"`（验证侧拒绝旧版本） |
 | `kid` | string | 密钥标识，用于选择验证公钥 |
 | `mid` | string | 机器硬件码，紧凑格式 `board:disk` |
 | `app` | string | 应用标识，不同应用隔离 |
 | `iat` | u64 | 签发时间（Unix 秒） |
 | `exp` | u64 | 过期时间（Unix 秒），`0` 表示永不过期 |
-| `nonce` | string | 16 字节随机数 hex，防重放 |
-| `sig` | string | Ed25519 签名 Base64 |
+| `nonce` | string | 16 字节随机数 hex，供 `ActivateLicense` 一次性消费 |
+| `sig` | string | Ed25519 签名 Base64（对除 `sig` 外全部字段的确定性 JSON 签名） |
 
 ### 3.2 机器码格式
 

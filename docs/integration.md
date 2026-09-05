@@ -109,8 +109,9 @@ public static class LicenseVerify
 {
     private const string LibName = "license_verify.dll";
 
+    // GenerateMachineCodeEx 输出紧凑机器码（board_hash:disk_hash），可直接作为母端 license-master issue --mid 参数
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    private static extern int GenerateMachineCode(StringBuilder outBuffer, int bufferSize);
+    private static extern int GenerateMachineCodeEx(StringBuilder outBuffer, int bufferSize);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int VerifyLicense(string licenseKey, string? machineCode);
@@ -121,7 +122,7 @@ public static class LicenseVerify
     public static string GetMachineCode()
     {
         var sb = new StringBuilder(256);
-        int len = GenerateMachineCode(sb, sb.Capacity);
+        int len = GenerateMachineCodeEx(sb, sb.Capacity);
         if (len < 0) throw new Exception("生成失败: " + GetError());
         return sb.ToString(0, len - 1);
     }
@@ -154,8 +155,10 @@ dotnet run
 | -1 | 机器不匹配 |
 | -2 | 签名无效 |
 | -3 | 已过期 |
-| -4 | 重放检测 |
+| -4 | 重放检测（仅 `ActivateLicense` 一次性激活接口返回） |
 | -5 | 状态异常 |
+
+> **2026-09-01 更新**：`VerifyLicense` 为幂等校验，同一激活码可重复验证通过（每次启动验证），不再返回 -4。
 
 ### 3.2 Python
 
@@ -169,8 +172,8 @@ import os
 lib = ctypes.CDLL("./license_verify.dll")
 
 # 函数签名
-lib.GenerateMachineCode.argtypes = [ctypes.c_char_p, ctypes.c_int]
-lib.GenerateMachineCode.restype = ctypes.c_int
+lib.GenerateMachineCodeEx.argtypes = [ctypes.c_char_p, ctypes.c_int]
+lib.GenerateMachineCodeEx.restype = ctypes.c_int
 
 lib.VerifyLicense.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
 lib.VerifyLicense.restype = ctypes.c_int
@@ -180,7 +183,8 @@ lib.GetLastErrorMsg.restype = ctypes.c_int
 
 def get_machine_code():
     buf = ctypes.create_string_buffer(256)
-    length = lib.GenerateMachineCode(buf, 256)
+    # GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作为母端 license-master issue --mid 参数
+    length = lib.GenerateMachineCodeEx(buf, 256)
     if length < 0:
         raise RuntimeError(get_error())
     return buf.value.decode()
@@ -208,7 +212,7 @@ python verify_example.py
 ```go
 //#cgo LDFLAGS: -L. -llicense_verify
 //#include <stdlib.h>
-//int GenerateMachineCode(char*, int);
+//int GenerateMachineCodeEx(char*, int);
 //int VerifyLicense(const char*, const char*);
 //int GetLastErrorMsg(char*, int);
 import "C"
@@ -218,7 +222,8 @@ import (
 
 func GetMachineCode() (string, error) {
     buf := make([]byte, 256)
-    n := C.GenerateMachineCode((*C.char)(unsafe.Pointer(&buf[0])), C.int(256))
+    // GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作为母端 license-master issue --mid 参数
+    n := C.GenerateMachineCodeEx((*C.char)(unsafe.Pointer(&buf[0])), C.int(256))
     if n < 0 {
         return "", errors.New(getError())
     }
@@ -248,14 +253,15 @@ go run main.go
 const ffi = require('ffi-napi');
 
 const lib = new ffi.Library('./license_verify', {
-  GenerateMachineCode: ['int', ['char*', 'int']],
+  GenerateMachineCodeEx: ['int', ['char*', 'int']],
   VerifyLicense: ['int', ['string', 'string']],
   GetLastErrorMsg: ['int', ['char*', 'int']],
 });
 
 function getMachineCode() {
   const buf = Buffer.alloc(256);
-  const len = lib.GenerateMachineCode(buf, 256);
+  // GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作为母端 license-master issue --mid 参数
+  const len = lib.GenerateMachineCodeEx(buf, 256);
   if (len < 0) throw new Error(getError());
   return buf.toString('utf8', 0, len - 1);
 }
@@ -286,7 +292,8 @@ import com.sun.jna.Pointer;
 
 public class VerifyExample {
     public interface LicenseLib extends Library {
-        int GenerateMachineCode(byte[] outBuffer, int bufferSize);
+        // GenerateMachineCodeEx 输出紧凑机器码（board_hash:disk_hash），可直接作为母端 license-master issue --mid 参数
+        int GenerateMachineCodeEx(byte[] outBuffer, int bufferSize);
         int VerifyLicense(String licenseKey, String machineCode);
         int GetLastErrorMsg(byte[] outBuffer, int bufferSize);
     }
@@ -295,7 +302,7 @@ public class VerifyExample {
         LicenseLib lib = Native.load("license_verify", LicenseLib.class);
 
         byte[] buf = new byte[256];
-        int len = lib.GenerateMachineCode(buf, 256);
+        int len = lib.GenerateMachineCodeEx(buf, 256);
         // ...
     }
 }
@@ -314,7 +321,8 @@ java -cp .:jna.jar VerifyExample
 **项目文件**：`examples/delphi/VerifyExample.dpr`
 
 ```pascal
-function GenerateMachineCode(outBuffer: PAnsiChar; bufferSize: Integer): Integer; cdecl; external 'license_verify.dll';
+// GenerateMachineCodeEx 输出紧凑机器码（board_hash:disk_hash），可直接作为母端 license-master issue --mid 参数
+function GenerateMachineCodeEx(outBuffer: PAnsiChar; bufferSize: Integer): Integer; cdecl; external 'license_verify.dll';
 function VerifyLicense(licenseKey, machineCode: PAnsiChar): Integer; cdecl; external 'license_verify.dll';
 function GetLastErrorMsg(outBuffer: PAnsiChar; bufferSize: Integer): Integer; cdecl; external 'license_verify.dll';
 ```
@@ -326,13 +334,14 @@ function GetLastErrorMsg(outBuffer: PAnsiChar; bufferSize: Integer): Integer; cd
 ```c
 #include <stdio.h>
 
-extern int GenerateMachineCode(char* outBuffer, int bufferSize);
+// GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作为母端 license-master issue --mid 参数
+extern int GenerateMachineCodeEx(char* outBuffer, int bufferSize);
 extern int VerifyLicense(const char* licenseKey, const char* machineCode);
 extern int GetLastErrorMsg(char* outBuffer, int bufferSize);
 
 int main() {
     char mcode[256];
-    int len = GenerateMachineCode(mcode, sizeof(mcode));
+    int len = GenerateMachineCodeEx(mcode, sizeof(mcode));
     if (len > 0) {
         printf("Machine code: %s\n", mcode);
     }
@@ -420,9 +429,9 @@ cargo build -p lic-ffi --release
 | 文件 | 作用 |
 |------|------|
 | `state.bin` | 防回滚计数器 + 最近验证时间戳（AES-256-GCM 加密） |
-| `replay.bin` | nonce 池（防重放） |
+| `nonce_pool.bin` | nonce 池（仅 `ActivateLicense` 一次性激活使用，AES-256-GCM 加密） |
 
-**注意**：删除状态目录会导致防回滚和防重放失效，但验签仍然有效。建议将状态目录设置在用户不易触及的位置。
+**注意**：删除状态目录会导致防回滚失效（验签仍然有效）。建议将状态目录设置在用户不易触及的位置。
 
 ---
 
@@ -430,16 +439,17 @@ cargo build -p lic-ffi --release
 
 ### Q1: 验证返回 -2（签名无效）
 
-**原因**：客户端配置的公钥与签发激活码的私钥不匹配。
+**原因**：客户端配置的公钥与签发激活码的私钥不匹配，或激活码为旧版（v1.1）载荷。
 
 **排查**：
 1. 在生成器「密钥管理」页确认公钥 hex
 2. 检查 `LIC_VERIFY_KEYS` 或 `LIC_EMBED_PUBLIC_KEYS` 中的 hex 是否一致
 3. 确认 `kid` 一致（激活码中的 `kid` 必须与注册的 `kid` 匹配）
+4. 旧版 v1.1 激活码不再有效（签名方案升级），需重新签发
 
 ### Q2: 验证返回 -1（机器不匹配）
 
-**原因**：当前机器硬件码与签发时的硬件码差异超过阈值。
+**原因**：当前机器硬件码与签发时的硬件码差异超过阈值，或主板维度采集失败（fail-closed）。
 
 **排查**：
 1. 重新生成机器码，与签发时提交的机器码比对
@@ -448,11 +458,11 @@ cargo build -p lic-ffi --release
 
 ### Q3: 验证返回 -4（重放）
 
-**原因**：同一激活码已被验证过，nonce 已记录在池中。
+**原因**：仅 `ActivateLicense`（一次性激活接口）返回——同一激活码重复激活。`VerifyLicense` 为幂等校验，不会返回 -4。
 
-**说明**：这是设计行为，防止激活码被复制到其他机器。若用户在同一机器上重新激活，需重新签发。
+**说明**：若集成方式为「每次启动验证」，请使用 `VerifyLicense`；若需「激活一次后自行记录状态」，使用 `ActivateLicense` 且只在首次激活时调用。
 
-**重置方法**：删除状态目录中的 `replay.bin`（仅限调试，生产环境不建议）。
+**重置方法**：删除状态目录中的 `nonce_pool.bin`（仅限调试，生产环境不建议）。
 
 ### Q4: 硬件采集失败（返回 -100）
 

@@ -76,12 +76,14 @@ int GetLastErrorMsg(char* out_buffer, int buffer_size);
 |:------:|------|----------|
 | `1` | 验证通过 | 进入完整模式 |
 | `0` | 未激活 | 进入受限模式 |
-| `-1` | 机器不匹配（主板变更） | 提示重新激活 |
-| `-2` | 签名无效（激活码被篡改/公钥不匹配） | 提示激活码无效 |
+| `-1` | 机器不匹配（主板变更/采集失败） | 提示重新激活 |
+| `-2` | 签名无效（激活码被篡改/公钥不匹配/旧版载荷） | 提示激活码无效 |
 | `-3` | 已过期 | 提示续期 |
-| `-4` | 重放（激活码已被使用） | 提示重新激活 |
+| `-4` | 重放——**仅 `ActivateLicense` 返回**（同一激活码重复激活） | 提示已激活过 |
 | `-5` | 状态文件异常 | 提示检查状态目录 |
 | `-100` | 其他错误 | 调用 `GetLastErrorMsg` 查看详情 |
+
+> **2026-09-01 更新**：`VerifyLicense` 为幂等校验，同一激活码可每次启动重复验证通过，不再返回 `-4`；`-4` 仅由一次性激活接口 `ActivateLicense` 返回。
 
 `GenerateMachineCode` 返回写入的字节数（含 `\0`），失败返回 `-1`。
 
@@ -136,7 +138,7 @@ if (is_licensed) {
 | 1 | 获取验证库 `license_verify.dll` | 放入软件可执行文件同目录 |
 | 2 | 配置公钥（环境变量或编译期内嵌） | 见 [7. 部署清单](#7-部署清单) |
 | 3 | 在启动流程调用 `VerifyLicense` | 完整/受限模式分支 |
-| 4 | 未激活时调用 `GenerateMachineCode` 展示机器码 | 用户提交给管理员 |
+| 4 | 未激活时调用 `GenerateMachineCodeEx` 展示机器码 | 用户提交给管理员 |
 | 5 | 用户拿到激活码后保存并重新验证 | 进入完整模式 |
 
 ---
@@ -149,7 +151,8 @@ if (is_licensed) {
 #include <stdio.h>
 #include <string.h>
 
-extern int GenerateMachineCode(char* out_buffer, int buffer_size);
+// GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作母端 license-master issue --mid 参数
+extern int GenerateMachineCodeEx(char* out_buffer, int buffer_size);
 extern int VerifyLicense(const char* license_key, const char* machine_code);
 extern int GetLastErrorMsg(char* out_buffer, int buffer_size);
 
@@ -188,7 +191,7 @@ int main(void) {
 
         // 提供激活入口
         char mcode[256];
-        GenerateMachineCode(mcode, sizeof(mcode));
+        GenerateMachineCodeEx(mcode, sizeof(mcode));
         printf("请将机器码提交给管理员: %s\n", mcode);
     }
     return 0;
@@ -219,7 +222,8 @@ static fn_err Err = NULL;
 int license_init(void) {
     h = LoadLibraryA("license_verify.dll");
     if (!h) return -1;
-    Gen    = (fn_gen)GetProcAddress(h, "GenerateMachineCode");
+    // Gen 绑定 GenerateMachineCodeEx（紧凑格式），输出可直接作母端 license-master issue --mid 参数
+    Gen    = (fn_gen)GetProcAddress(h, "GenerateMachineCodeEx");
     Verify = (fn_verify)GetProcAddress(h, "VerifyLicense");
     Err    = (fn_err)GetProcAddress(h, "GetLastErrorMsg");
     return (Gen && Verify && Err) ? 0 : -1;
@@ -231,7 +235,8 @@ int license_init(void) {
 ```c
 // 声明后直接调用，编译时链接 license_verify.dll.lib
 #pragma comment(lib, "license_verify.dll.lib")
-extern int GenerateMachineCode(char*, int);
+// 声明改用 GenerateMachineCodeEx（紧凑格式 board_hash:disk_hash，可直接作母端 license-master issue --mid 参数）
+extern int GenerateMachineCodeEx(char*, int);
 extern int VerifyLicense(const char*, const char*);
 extern int GetLastErrorMsg(char*, int);
 ```
@@ -318,7 +323,8 @@ import (
 var (
     dll             = syscall.NewLazyDLL("license_verify.dll")
     procVerify      = dll.NewProc("VerifyLicense")
-    procGenMachine  = dll.NewProc("GenerateMachineCode")
+    // procGenMachine 绑定 GenerateMachineCodeEx（紧凑格式），输出可直接作母端 license-master issue --mid 参数
+    procGenMachine  = dll.NewProc("GenerateMachineCodeEx")
     procLastError   = dll.NewProc("GetLastErrorMsg")
 )
 
@@ -328,7 +334,8 @@ func VerifyLicense(key string) int32 {
     return int32(r)
 }
 
-func GenerateMachineCode() string {
+// GenerateMachineCodeEx 生成紧凑机器码（board_hash:disk_hash），供用户提交给管理员签发，可直接作母端 license-master issue --mid 参数
+func GenerateMachineCodeEx() string {
     buf := make([]byte, 256)
     n, _, _ := procGenMachine.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(256))
     if n <= 0 { return "" }
@@ -366,8 +373,8 @@ import ctypes
 
 lib = ctypes.CDLL("license_verify.dll")
 
-lib.GenerateMachineCode.argtypes = [ctypes.c_char_p, ctypes.c_int]
-lib.GenerateMachineCode.restype = ctypes.c_int
+lib.GenerateMachineCodeEx.argtypes = [ctypes.c_char_p, ctypes.c_int]
+lib.GenerateMachineCodeEx.restype = ctypes.c_int
 lib.VerifyLicense.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
 lib.VerifyLicense.restype = ctypes.c_int
 lib.GetLastErrorMsg.argtypes = [ctypes.c_char_p, ctypes.c_int]
@@ -376,7 +383,8 @@ lib.GetLastErrorMsg.restype = ctypes.c_int
 
 def get_machine_code() -> str:
     buf = ctypes.create_string_buffer(256)
-    n = lib.GenerateMachineCode(buf, 256)
+    # GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作母端 license-master issue --mid 参数
+    n = lib.GenerateMachineCodeEx(buf, 256)
     if n < 0:
         raise RuntimeError(_get_error())
     return buf.value.decode()
@@ -405,7 +413,8 @@ import com.sun.jna.Native;
 public interface LicenseLib extends Library {
     LicenseLib INSTANCE = Native.load("license_verify", LicenseLib.class);
 
-    int GenerateMachineCode(byte[] outBuffer, int bufferSize);
+    // GenerateMachineCodeEx 输出紧凑机器码（board_hash:disk_hash），可直接作母端 license-master issue --mid 参数
+    int GenerateMachineCodeEx(byte[] outBuffer, int bufferSize);
     int VerifyLicense(String licenseKey, String machineCode);
     int GetLastErrorMsg(byte[] outBuffer, int bufferSize);
 }
@@ -417,7 +426,7 @@ public class LicenseGuard {
 
     public static String machineCode() {
         byte[] buf = new byte[256];
-        int n = LicenseLib.INSTANCE.GenerateMachineCode(buf, 256);
+        int n = LicenseLib.INSTANCE.GenerateMachineCodeEx(buf, 256);
         return n > 0 ? new String(buf, 0, n - 1) : "";
     }
 }
@@ -435,7 +444,8 @@ Node.js 用 `koffi`（现代，无需编译）或 `ffi-napi` 动态加载：
 const koffi = require('koffi');
 
 const lib = koffi.load('license_verify.dll');
-const GenerateMachineCode = lib.func('int GenerateMachineCode(char* buf, int size)');
+// GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作母端 license-master issue --mid 参数
+const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(char* buf, int size)');
 const VerifyLicense = lib.func('int VerifyLicense(const char* key, const char* mcode)');
 const GetLastErrorMsg = lib.func('int GetLastErrorMsg(char* buf, int size)');
 
@@ -445,7 +455,7 @@ function isLicensed(key) {
 
 function machineCode() {
   const buf = Buffer.alloc(256);
-  const n = GenerateMachineCode(buf, 256);
+  const n = GenerateMachineCodeEx(buf, 256);
   return n > 0 ? buf.toString('utf8', 0, n - 1) : '';
 }
 ```
@@ -459,8 +469,8 @@ function machineCode() {
 ```
 用户软件                         管理员
 ─────────                        ────────
-1. GenerateMachineCode()  ──────►  收到机器码
-   （得到 64 字符 hex）
+1. GenerateMachineCodeEx()  ──────►  收到机器码
+   （得到紧凑格式 board_hash:disk_hash，各 32 hex，总 65 字符）
                                   
 4. 收到激活码，保存并验证 ◄──────── 2. 用生成器签发激活码
    VerifyLicense(激活码, NULL)        （填写 app + 机器码 + 过期日期）
@@ -468,7 +478,7 @@ function machineCode() {
 5. 返回 1 → 激活成功
 ```
 
-- **机器码**：64 字符 hex，基于主板 + 磁盘两维硬件哈希，同一台机器稳定不变
+- **机器码**：紧凑格式 `board_hash:disk_hash`（各 32 位 hex，总 65 字符，`GenerateMachineCodeEx` 输出），基于主板 + 磁盘两维硬件哈希，同一台机器稳定不变，可直接作母端 `license-master issue --mid` 参数（64 位 hex 全码仅用于展示/核对，不可直接签发）
 - **激活码**：单行 Base64 字符串，内含硬件码、应用标识、过期时间、签名
 - **绑定性**：激活码与机器码绑定，换主板即失效（需重新激活）；换磁盘不影响
 
@@ -503,10 +513,10 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 客户端公钥与签发激活码的私钥不匹配，或激活码被篡改。检查 `LIC_VERIFY_KEYS` 中的公钥 hex 与 kid 是否一致。
 
 **Q3：验证返回 -4（重放）？**
-同一激活码已被验证过（防复制）。同一机器需重新签发；删除状态目录 `replay.bin` 可重置（仅调试）。
+仅 `ActivateLicense`（一次性激活接口）返回。常规「每次启动验证」使用 `VerifyLicense`，同一激活码可重复验证通过，不会返回 -4。
 
 **Q4：换了磁盘会失效吗？**
-不会。磁盘权重 0.3，主板权重 0.7，只有换主板才触发重新激活。
+不会。磁盘权重 0.3，主板权重 0.7，只有换主板才触发重新激活（主板采集失败时 fail-closed 直接拒绝）。
 
 **Q5：如何隔离不同应用？**
 签发时指定 `app` 标识，激活码中的 `app` 参与签名，不同 app 的激活码无法互通。
@@ -520,7 +530,7 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 
 1. **私钥绝不嵌入客户端**。客户端只内嵌公钥，私钥仅存于管理员的加密 `.lickey` 文件
 2. **激活码只在启动时验证一次**，不要高频调用（每次验证会写状态文件）
-3. **状态目录不可随意删除**，删除会破坏防回滚与防重放
+3. **状态目录不可随意删除**，删除会破坏防回滚
 4. **生产环境建议编译期内嵌公钥**（`LIC_EMBED_PUBLIC_KEYS`），避免客户端被篡改环境变量
 5. **验证结果不要完全信任客户端**。若涉及高价值功能，建议核心逻辑仍做服务端二次校验
 
@@ -528,4 +538,4 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 
 ## 附：Linux / macOS 说明
 
-当前硬件码采集在 Windows 完整实现（WMI 采集主板 + 磁盘序列号）。Linux/macOS 的采集为占位实现（返回空），激活码的机器绑定在非 Windows 平台暂不生效。若需跨平台接入，请联系补充对应平台的硬件采集实现。
+> **2026-09-01 更新（fail-closed）**：非 Windows 平台硬件采集尚未实现，采集函数返回错误——**非 Windows 平台暂无法激活**（拒绝放行，而非跳过机器绑定）。若需跨平台接入，请先补充对应平台的硬件采集实现（Linux：`dmidecode`/`machine-id`；macOS：IOKit）。
