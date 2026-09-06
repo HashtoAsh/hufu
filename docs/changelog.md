@@ -1,6 +1,6 @@
 # 更新日志
 
-English / [中文](CHANGELOG.zh.md)
+> **English**: [changelog.en.md](changelog.en.md)
 
 本文件记录项目的所有重要变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
@@ -13,7 +13,7 @@ English / [中文](CHANGELOG.zh.md)
 - `VerifyLicense` 改为幂等设计
 - 载荷版本升级至 v1.2（**破坏性变更**：v1.1 激活码需重新签发）
 - 双语文档体系：README.en.md + docs/en/ 9 篇英文镜像
-- 第三方许可声明（THIRD-PARTY-LICENSES.md / .zh.md）
+- 第三方许可声明（docs/third-party-licenses.md）
 - cargo-deny 许可证合规配置（deny.toml）
 - GitHub Actions CI 自动审计工作流（.github/workflows/deny.yml）
 - 多语言调用示例：C# / Python / Go / Node.js / Java / Delphi / Rust

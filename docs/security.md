@@ -1,6 +1,6 @@
 # 安全策略
 
-English / [中文](SECURITY.zh.md)
+> **English**: [security.en.md](security.en.md)
 
 ## 受支持的版本
 
@@ -36,4 +36,4 @@ English / [中文](SECURITY.zh.md)
 - Ed25519 签名 + AES-256-GCM + Argon2id（OWASP 参数）
 - 状态文件密钥由「设备身份 + 构建种子」派生，每台机器不同
 - 私钥仅存母端（Argon2id 加密 `.lickey` 文件），客户端只配置公钥
-- 完整审计报告：[docs/安全审计清单.md](docs/安全审计清单.md)
+- 完整审计报告：[安全审计清单.md](安全审计清单.md)

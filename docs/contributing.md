@@ -1,6 +1,6 @@
 # 贡献指南
 
-English / [中文](CONTRIBUTING.zh.md)
+> **English**: [contributing.en.md](contributing.en.md)
 
 感谢你对虎符项目的关注。以下是参与贡献的指引。
 
@@ -45,8 +45,8 @@ chore: 构建/工具链变更
 
 ## 安全问题
 
-请勿在公开 issue 中报告安全漏洞。详见 [SECURITY.md](SECURITY.md)。
+请勿在公开 issue 中报告安全漏洞。详见 [security.md](security.md)。
 
 ## 许可证
 
-贡献的代码将在 [MIT License](LICENSE) 下发布。
+贡献的代码将在 [MIT License](../LICENSE) 下发布。

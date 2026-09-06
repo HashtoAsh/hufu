@@ -1,6 +1,6 @@
 # 第三方许可声明
 
-English / [中文](THIRD-PARTY-LICENSES.zh.md)
+> **English**: [third-party-licenses.en.md](third-party-licenses.en.md)
 
 本文件是 **虎符（Hufu）** 项目在分发过程中依据各开源许可证要求所做的第三方代码许可声明。
 
@@ -23,7 +23,7 @@ English / [中文](THIRD-PARTY-LICENSES.zh.md)
 
 以下依赖采用 Apache License 2.0 和 MIT License 双许可。本项目选择使用 MIT 许可证。
 
-> Copyright 各依赖的原始作者所有。详见各 crate 的源码仓库。
+> 版权声明保留要求同上。
 
 **核心加密：** ed25519-dalek、aes-gcm、argon2、sha2、blake2、curve25519-dalek、subtle、zeroize
 
@@ -58,8 +58,6 @@ English / [中文](THIRD-PARTY-LICENSES.zh.md)
 ## 仅 MIT 许可的依赖
 
 wmi、winreg、cssparser、html5ever、markup5ever、servo_arc、nom、combine、brotli、json-patch、petgraph、idna、tree_magic_mini 等。
-
-> 版权声明保留要求同上。
 
 ---
 

@@ -1,6 +1,6 @@
 # Third-Party License Notices
 
-English / [中文](THIRD-PARTY-LICENSES.zh.md)
+> **中文版**: [third-party-licenses.md](third-party-licenses.md)
 
 This file contains third-party license notices for the **Hufu (虎符)** project, as required by the licenses of its dependencies.
 
@@ -23,7 +23,7 @@ All third-party dependencies of this project (MIT-licensed) are compatible with 
 
 The following dependencies are dual-licensed under the Apache License 2.0 and the MIT License. This project elects to use the MIT License.
 
-> Copyright belongs to the respective authors of each dependency. See each crate's source repository for details.
+> Same copyright notice preservation requirement as above.
 
 **Core Cryptography:** ed25519-dalek, aes-gcm, argon2, sha2, blake2, curve25519-dalek, subtle, zeroize
 
@@ -58,8 +58,6 @@ The following dependencies are dual-licensed under the Apache License 2.0 and th
 ## MIT-Only Dependencies
 
 wmi, winreg, cssparser, html5ever, markup5ever, servo_arc, nom, combine, brotli, json-patch, petgraph, idna, tree_magic_mini, etc.
-
-> Same copyright notice preservation requirement as above.
 
 ---
 
