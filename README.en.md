@@ -1,8 +1,10 @@
 # Hufu (虎符): Offline License-Key Verification System for Desktop Software
 
-**Hufu** is a fully offline, zero-dependency, cross-language license-key verification system that provides **one-machine-one-key** activation for locally installed desktop software, preventing casual copying.
+<p align="center">
+  <a href="README.md">🇨🇳 中文</a> &nbsp;|&nbsp; <a href="README.en.md">🇺🇸 English</a>
+</p>
 
-> **中文版**: [README.md](README.md)
+**Hufu** is a fully offline, zero-dependency, cross-language license-key verification system that provides **one-machine-one-key** activation for locally installed desktop software, preventing casual copying.
 
 - **Verification library**: a single `.dll/.so/.dylib` exposing a **C ABI**, with zero runtime dependencies — callable from C# / Python / Go / Node.js / Java / Delphi / Rust and more.
 - **Generator**: a Tauri desktop app for admins to issue license keys (key management / issuing / verification test).

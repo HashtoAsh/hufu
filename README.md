@@ -1,6 +1,8 @@
 # 虎符（Hufu）：单机软件激活码验证系统
 
-> **English**: [README.en.md](README.en.md)
+<p align="center">
+  <a href="README.md">🇨🇳 中文</a> &nbsp;|&nbsp; <a href="README.en.md">🇺🇸 English</a>
+</p>
 
 **虎符（Hufu）** 是一套**离线、零依赖、跨语言**的激活码验证系统，为本地单机软件提供「一机一码」授权，防止软件被随意复制。
 
