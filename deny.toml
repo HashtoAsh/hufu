@@ -1,0 +1,67 @@
+# cargo-deny 配置文件
+# 用于自动化依赖许可证合规检查
+# 用法: cargo deny check licenses
+
+[licenses]
+# 允许的许可证列表（与项目 MIT 许可兼容）
+allow = [
+    "MIT",                              # 主要许可证
+    "Apache-2.0",                       # 双许可伙伴
+    "BSD-2-Clause",                     # BSD 系列
+    "BSD-3-Clause",                     # ed25519-dalek（已选 MIT）
+    "ISC",                              # 部分网络库
+    "Unicode-3.0",                      # ICU4X 系列
+    "Unicode-DFS-2016",                 # Unicode 数据文件
+    "Zlib",                             # 部分压缩库
+    "0BSD",                             # 零条款 BSD
+    "BSL-1.0",                          # Boost Software License
+    "OpenSSL",                          # OpenSSL 许可证（部分加密库）
+
+    # MPL-2.0 / LGPL-2.1+ 需要在 THIRD-PARTY-LICENSES.md 中声明
+    "MPL-2.0",                          # cfb, wl-clipboard-rs
+    "LGPL-2.1-only",                    # GTK/GLib 生态（Linux 构建）
+    "LGPL-2.1-or-later",                # GTK/GLib 生态（Linux 构建）
+    "LGPL-3.0-only",                    # libappindicator（部分版本）
+    "LGPL-3.0-or-later",                # libappindicator（部分版本）
+]
+
+# 严格模式：未列出的许可证视为违规
+unlicensed = "deny"
+
+# 当发现未明确允许的许可证时的行为
+# "warn" = 警告但不阻断；"deny" = 阻断 CI
+unknown-licenses = "warn"
+
+# 例外列表：特定 crate 的许可证豁免
+# 格式: { name = "crate-name", version = "1.0", allow = ["License"] }
+exceptions = [
+    # libdbus-sys 底层 C 库有 GPL 双许可选项，但 Rust 绑定为 Apache-2.0
+    { name = "libdbus-sys", allow = ["Apache-2.0"] },
+]
+
+[licenses.private]
+# 忽略私有仓库的依赖（如果有）
+ignore = true
+
+[bans]
+# 禁止使用的 crate
+deny = []
+
+# 限制多个版本共存的 crate
+multiple-versions = "warn"
+
+[advisories]
+# 安全漏洞数据库
+vulnerability = "deny"
+unmaintained = "warn"
+yanked = "warn"
+notice = "warn"
+
+[sources]
+# 仅允许 crates.io 作为依赖源
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# 允许的 git 仓库（如果有本地 path 依赖则跳过）
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
