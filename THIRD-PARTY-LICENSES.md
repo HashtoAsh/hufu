@@ -1,5 +1,7 @@
 # Third-Party License Notices
 
+English / [中文](THIRD-PARTY-LICENSES.zh.md)
+
 This document lists all third-party dependencies of the **Hufu (虎符)** project and their license notices, as required by their respective licenses.
 
 ---
