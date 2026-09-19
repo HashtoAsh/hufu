@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-09-02
+
+### Added
+- `LicenseConfig.app_id` — optional product identifier validation, compares `license.app` after signature verification (D-03)
+- `VerifyError::WrongApp` — dedicated error variant for product mismatch
+- `LicenseConfig::from_embedded_only()` — construct config from compile-time embedded keys only, recommended for release builds (D-01)
+- Re-export `lic_license::SignedLicense`, downstreams no longer need direct `lic-license` dependency (D-10)
+- `PublicKeyRegistry::is_empty()` — empty registry check
+- `Verifier::from_config()` returns `ConfigError` on empty registry (fail-closed)
+- Module docs expanded into integration guide: key format, priority, release requirements, async host notes
+
+### Changed
+- `from_env()` public key source priority comments made explicit: env (high) > embedded (low)
+
+### Fixed
+- Missing `From<ConfigError>` impl for `VerifyError` causing `Verifier::from_config` compile failure
+
+### Security
+- app_id check placed after signature verification to prevent oracle leak
+
 ## [1.1.0] - 2026-09-01
 
 ### Added

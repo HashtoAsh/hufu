@@ -3,8 +3,8 @@
 > **English**: [integration.md](en/integration.md)
 
 > **项目**: 虎符（Hufu）单机软件激活码验证系统
-> **版本**: v1.1
-> **日期**: 2026-08-26
+> **版本**: v1.2
+> **日期**: 2026-09-02
 
 本指南帮助开发者在 30 分钟内完成接入。覆盖 DLL 部署、公钥配置、各语言调用示例及常见问题。
 
@@ -383,7 +383,7 @@ gcc app.c -L. -llicense_verify -o app
 
 1. 用户在客户端软件中生成机器码并提交给你（管理员）
 2. 打开生成器 → 进入「签发激活码」页
-3. 填写应用标识（app）、机器硬件码（mid）
+3. 填写应用标识（app，须与产品配置的 `app_id` 一致）、机器硬件码（mid）
 4. 选择过期日期或勾选「永不过期」
 5. 点击「签发激活码」→ 复制或保存生成的激活码
 6. 将激活码发送给用户
@@ -408,6 +408,7 @@ LIC_VERIFY_KEYS=key_001=aaa...;key_002=bbb...
 |------|------|
 | `license_verify.dll` | 放置在应用可执行文件同目录 |
 | `LIC_VERIFY_KEYS` | 环境变量，注册公钥（或编译期内嵌） |
+| `LicenseConfig.app_id` | 产品标识校验（可选），防止其它产品激活码混用 |
 | `LIC_VERIFY_STATE_DIR` | 状态目录（可选，默认 `%PROGRAMDATA%\license_verify\`） |
 | 状态目录权限 | 应用需对该目录有读写权限 |
 | license.key | 首次验证成功后保存的激活码文件 |
@@ -423,6 +424,8 @@ cargo build -p lic-ffi --release
 ```
 
 公钥被编译进二进制，客户端无需额外配置。
+
+Rust crate 用户推荐使用 `LicenseConfig::from_embedded_only()` 一行构造，空键直接报错。
 
 ### 5.3 状态目录
 

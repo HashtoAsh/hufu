@@ -3,8 +3,8 @@
 > **中文版**: [integration](../integration.md)
 
 > **Project**: Hufu (虎符) — standalone software license-key verification system
-> **Version**: v1.1
-> **Date**: 2026-08-26
+> **Version**: v1.2
+> **Date**: 2026-09-02
 
 This guide helps developers complete the integration within 30 minutes. It covers DLL deployment, public key configuration, language-specific call examples, and frequently asked questions.
 
@@ -383,7 +383,7 @@ The generator is a Tauri desktop application with a Windows 10 Fluent Design sty
 
 1. The user generates a machine code in the client software and submits it to you (the administrator)
 2. Open the generator → go to the "Issue license key" page
-3. Fill in the application identifier (app) and the machine hardware code (mid)
+3. Fill in the application identifier (app, must match the product's configured `app_id`) and the machine hardware code (mid)
 4. Choose an expiration date or check "Never expires"
 5. Click "Issue license key" → copy or save the generated license key
 6. Send the license key to the user

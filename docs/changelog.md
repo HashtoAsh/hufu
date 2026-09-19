@@ -6,17 +6,25 @@
 
 ## [未发布]
 
+## [1.2.0] - 2026-09-02
+
 ### 新增
-- 配置管理模块 (`crates/verify/src/config.rs`) — 集中化配置管理，类型安全的 `LicenseConfig` 结构体
-- 支持环境变量加载和验证，向后兼容现有配置方式
+- `LicenseConfig.app_id` — 可选的产品标识校验，验签通过后比对 `license.app` 字段，防止其它产品的激活码在本产品使用（D-03）
+- `VerifyError::WrongApp` — 产品标识不匹配专用错误变体
+- `LicenseConfig::from_embedded_only()` — 仅使用编译期内嵌公钥构造配置，release 构建推荐入口（D-01）
+- re-export `lic_license::SignedLicense`，下游无需直接依赖 `lic-license`（D-10）
+- `PublicKeyRegistry::is_empty()` — 空注册表检查
+- `Verifier::from_config()` 空注册表直接返回 `ConfigError`，fail-closed（D-01）
+- 模块文档扩展为完整集成指南：公钥格式、来源优先级、Release 强制项、异步宿主注意事项
 
 ### 变更
-- 优化 FFI 层 Mutex 锁粒度 (`with_verifier()` 函数) — 锁持有时间从整个验证过程缩短到初始化和取放 Verifier 时
-- 改进错误处理，保留原始错误上下文 (`aes_gcm.rs`, `argon2.rs`)
+- `from_env()` 公钥来源优先级注释显式化：env（高）> 内嵌（低），同名 kid 先到先得
 
 ### 修复
-- ERR-01：修复错误上下文丢失问题，`map_err(|_| ...)` 改为 `map_err(|e| ErrorVariant(e.to_string()))`
-- CONC-01：优化 Mutex 锁粒度，减少线程阻塞
+- 修复 `VerifyError` 缺少 `From<ConfigError>` 实现导致 `Verifier::from_config` 编译失败
+
+### 安全
+- app_id 校验放在验签之后，防止未验签就泄露期望值构成 oracle
 
 ## [1.1.0] - 2026-09-01
 
