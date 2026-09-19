@@ -33,6 +33,8 @@ pub struct LicenseConfig {
     pub iat_skew_secs: u64,
     /// 回拨容差（秒）
     pub rollback_tolerance_secs: u64,
+    /// 期望的产品标识（None = 不校验 app 字段）
+    pub app_id: Option<String>,
 }
 
 impl Default for LicenseConfig {
@@ -42,6 +44,7 @@ impl Default for LicenseConfig {
             state_dir: default_state_dir(),
             iat_skew_secs: 300,
             rollback_tolerance_secs: 7 * 24 * 3600,
+            app_id: None,
         }
     }
 }
@@ -51,12 +54,17 @@ impl LicenseConfig {
     pub fn from_env() -> Result<Self, ConfigError> {
         let mut config = Self::default();
 
-        // 公钥：LIC_VERIFY_KEYS（格式：kid=hex64;kid2=hex64）
+        // 公钥来源优先级（高 → 低）：
+        //   1. LIC_VERIFY_KEYS 环境变量（开发便利，release 下不应依赖）
+        //   2. LIC_EMBED_PUBLIC_KEYS 编译期内嵌（release 的唯一可信根）
+        // 同名 kid 以先出现的为准（entry().or_insert 不覆盖已有键）。
+
+        // 1. LIC_VERIFY_KEYS（格式：kid=hex64;kid2=hex64）
         if let Ok(raw) = std::env::var("LIC_VERIFY_KEYS") {
             config.public_keys = Self::parse_keys(&raw)?;
         }
 
-        // 编译期内嵌公钥（同格式）
+        // 2. 编译期内嵌公钥（同格式）——仅补空缺，不覆盖 env 已设置的 kid
         if let Some(embed) = option_env!("LIC_EMBED_PUBLIC_KEYS") {
             let embed_keys = Self::parse_keys(embed)?;
             for (kid, hex) in embed_keys {
@@ -85,6 +93,28 @@ impl LicenseConfig {
             }
         }
 
+        Ok(config)
+    }
+
+    /// 仅使用编译期内嵌公钥构造配置（不读取 env）。
+    ///
+    /// 适用于 release 构建：集成方应将此作为唯一可信根，
+    /// 避免运行时来源被篡改。公钥为空时返回错误。
+    pub fn from_embedded_only() -> Result<Self, ConfigError> {
+        let mut config = Self::default();
+        if let Some(embed) = option_env!("LIC_EMBED_PUBLIC_KEYS") {
+            let embed_keys = Self::parse_keys(embed)?;
+            for (kid, hex) in embed_keys {
+                config.public_keys.entry(kid).or_insert(hex);
+            }
+        }
+        if config.public_keys.is_empty() {
+            return Err(ConfigError::InvalidValue(
+                "LIC_EMBED_PUBLIC_KEYS".into(),
+                "from_embedded_only requires at least one embedded key".into(),
+            ));
+        }
+        config.validate()?;
         Ok(config)
     }
 

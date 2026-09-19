@@ -47,6 +47,11 @@ impl PublicKeyRegistry {
         Ok(())
     }
 
+    /// 是否无公钥。
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
     /// 所有已注册 kid。
     pub fn kids(&self) -> Vec<&str> {
         self.keys.keys().map(|s| s.as_str()).collect()

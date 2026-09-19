@@ -1,11 +1,42 @@
 //! 验证引擎：验签 + 硬件码模糊匹配（fail-closed）+ 时间校验 + 防回滚。
 //!
-//! 校验语义（修复评审 FUN-01）：
+//! # 集成方必须做的事
+//!
+//! ## 1. 公钥配置
+//!
+//! 公钥用于验签，格式为 `kid=hex64`（kid 为密钥标识，hex64 为 64 个 hex 字符 = 32 字节 Ed25519 公钥）。
+//!
+//! 来源优先级（高 → 低）：
+//! 1. **`LIC_EMBED_PUBLIC_KEYS`**（编译期内嵌）—— release 构建的唯一可信根。
+//!    通过 `build.rs` 设置 `cargo:rustc-env=LIC_EMBED_PUBLIC_KEYS=kid=hex64`。
+//! 2. **`LIC_VERIFY_KEYS`** 环境变量（同格式）—— 开发便利，release 下不应依赖。
+//!
+//! 集成方也可使用 [`LicenseConfig::from_embedded_only()`] 一行表达"只信任内嵌公钥"。
+//!
+//! ## 2. Release 构建强制项
+//!
+//! | 环境变量 | 用途 | 缺失后果 |
+//! |---|---|---|
+//! | `LIC_EMBED_PUBLIC_KEYS` | 内嵌验签公钥 | 激活必然失败（`UnknownKid`） |
+//! | `LIC_STATE_SEED` | 防回滚状态加密种子（64 位 hex） | **编译期 panic** |
+//!
+//! ## 3. 状态目录
+//!
+//! 默认 `%PROGRAMDATA%\license_verify`（Windows）或 `~/.local/share/license_verify`（Unix）。
+//! 通过 `LIC_VERIFY_STATE_DIR` 覆盖。不要将其放在用户可写目录。
+//!
+//! ## 4. 校验语义
+//!
 //! - `verify`：**幂等校验**，可重复调用（「每次启动验证」场景），不消费 nonce；
 //! - `activate`：**一次性激活**，校验通过后将 nonce 写入本地池，同一激活码重复激活返回 `ReplayDetected`。
 //!
 //! 离线场景下防复制已由机器绑定（mid）承担，nonce 消费仅保留给
 //! 「激活一次后由宿主自行记录状态」的集成方式。
+//!
+//! ## 5. 异步宿主注意
+//!
+//! `verify` / `activate` 是同步阻塞 API（含文件 IO + 验签），异步宿主须自行
+//! `tokio::task::spawn_blocking`。
 
 mod config;
 mod error;
@@ -19,6 +50,7 @@ use lic_license::{decode, SignedLicense, PAYLOAD_VERSION};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use config::{ConfigError, LicenseConfig};
+pub use lic_license::SignedLicense;
 pub use error::{VerifyError, VerifyResult};
 pub use public_keys::PublicKeyRegistry;
 pub use replay::ReplayGuard;
@@ -36,8 +68,13 @@ pub struct Verifier {
 
 impl Verifier {
     /// 从配置创建验证器（推荐方式）。
+    ///
+    /// 空注册表（无公钥）直接返回 ConfigError，而非延迟到验签时以 UnknownKid 出现。
     pub fn from_config(config: LicenseConfig) -> Result<Self, VerifyError> {
         let keys = PublicKeyRegistry::from_config(&config)?;
+        if keys.is_empty() {
+            return Err(VerifyError::Config("no public keys configured".into()));
+        }
         Ok(Self {
             keys,
             replay: ReplayGuard::open(&config.state_dir)?,
@@ -125,6 +162,13 @@ impl Verifier {
         signed
             .verify_signature(public)
             .map_err(|_| VerifyError::BadSignature)?;
+
+        // 3.5 产品标识校验（必须在验签之后，否则泄露期望值构成 oracle）
+        if let Some(ref expected_app) = self.config.app_id {
+            if signed.license.app != *expected_app {
+                return Err(VerifyError::WrongApp(expected_app.clone()));
+            }
+        }
 
         // 4. 时间校验
         let now = SystemTime::now()
@@ -307,6 +351,29 @@ mod tests {
             matches!(err, VerifyError::BadLicense(_)),
             "旧版本应显式拒绝: {err:?}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wrong_app_rejected() {
+        // D-03: app 不匹配应被拒（校验在验签之后）
+        let dir = temp_dir();
+        let kp = Keypair::generate();
+        let code = hw("b", "d");
+        let key = make_license(&kp, &code, 0);
+
+        let mut config = LicenseConfig::default();
+        config.public_keys.insert(
+            "key_001".into(),
+            hex::encode(kp.public.as_bytes()),
+        );
+        config.state_dir = dir.clone();
+        config.app_id = Some("yreg_warehouse".into());
+
+        let mut v = Verifier::from_config(config).unwrap();
+        // license app="software_a" != "yreg_warehouse"
+        let result = v.verify(&key, Some(&code));
+        assert_eq!(result.unwrap_err(), VerifyError::WrongApp("yreg_warehouse".into()));
         std::fs::remove_dir_all(&dir).ok();
     }
 

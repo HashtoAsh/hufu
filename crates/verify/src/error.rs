@@ -10,6 +10,8 @@ pub enum VerifyError {
     UnknownKid,
     #[error("signature invalid")]
     BadSignature,
+    #[error("app mismatch: expected {0}")]
+    WrongApp(String),
     #[error("license not yet valid")]
     NotYetValid,
     #[error("license expired")]
@@ -28,6 +30,8 @@ pub enum VerifyError {
     ClockRolledBack,
     #[error("state io error: {0}")]
     Io(String),
+    #[error("config error: {0}")]
+    Config(String),
 }
 
 pub type VerifyResult = Result<lic_license::SignedLicense, VerifyError>;
@@ -35,5 +39,11 @@ pub type VerifyResult = Result<lic_license::SignedLicense, VerifyError>;
 impl From<std::io::Error> for VerifyError {
     fn from(e: std::io::Error) -> Self {
         VerifyError::Io(e.to_string())
+    }
+}
+
+impl From<crate::config::ConfigError> for VerifyError {
+    fn from(e: crate::config::ConfigError) -> Self {
+        VerifyError::Config(e.to_string())
     }
 }
