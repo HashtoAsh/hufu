@@ -44,3 +44,9 @@ examples/**/target/
 
 # ===== 商业化内部文档（不推送）=====
 /commercial/
+
+# ===== 代码审查产物（不入库）=====
+code_review_report.md
+config_management_analysis.md
+review_checklist.md
+.agent-teams/
