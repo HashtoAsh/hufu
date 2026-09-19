@@ -8,18 +8,8 @@ use std::path::Path;
 
 const STATE_FILE: &str = "state.bin";
 const MAGIC: &[u8; 8] = b"LICSTV01";
-/// 默认回拨容差 7 天；可经环境变量 `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` 覆盖
-/// （修复评审 FUN-05：固定容差对时钟偏差大的机器不友好）。
+/// 默认回拨容差 7 天
 const CLOCK_TOLERANCE_SECS: u64 = 7 * 24 * 3600;
-
-/// 读取回拨容差（秒）：环境变量优先，非法/缺失回退默认。
-fn rollback_tolerance() -> u64 {
-    std::env::var("LIC_VERIFY_ROLLBACK_TOLERANCE_SECS")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .filter(|t| *t > 0)
-        .unwrap_or(CLOCK_TOLERANCE_SECS)
-}
 
 #[derive(Debug, Clone)]
 struct StateData {
@@ -30,10 +20,15 @@ struct StateData {
 pub struct StateManager {
     data: StateData,
     dir: std::path::PathBuf,
+    rollback_tolerance_secs: u64,
 }
 
 impl StateManager {
     pub fn open(dir: &Path) -> Result<Self, VerifyError> {
+        Self::open_with_tolerance(dir, CLOCK_TOLERANCE_SECS)
+    }
+
+    pub fn open_with_tolerance(dir: &Path, rollback_tolerance_secs: u64) -> Result<Self, VerifyError> {
         fs::create_dir_all(dir)?;
         let path = dir.join(STATE_FILE);
         let data = if path.exists() {
@@ -50,13 +45,13 @@ impl StateManager {
         Ok(Self {
             data,
             dir: dir.to_path_buf(),
+            rollback_tolerance_secs,
         })
     }
 
     /// 检查系统时间是否被回拨。
     pub fn check_rollback(&self, now: u64) -> Result<(), VerifyError> {
-        let tolerance = rollback_tolerance();
-        if self.data.last_verified > now.saturating_add(tolerance) {
+        if self.data.last_verified > now.saturating_add(self.rollback_tolerance_secs) {
             return Err(VerifyError::ClockRolledBack);
         }
         Ok(())

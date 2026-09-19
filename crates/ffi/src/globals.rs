@@ -11,71 +11,57 @@
 //! 线程安全（修复评审 SMELL-01/02）：验证器以进程级单例缓存于 `Mutex`，
 //! 同一进程内多线程调用被串行化——既避免每次调用重复打开/解密状态文件，
 //! 也避免并发读写同一状态文件造成丢失更新。
+//!
+//! CONC-01 修复：使用 `with_verifier` 替代直接持有 `MutexGuard`，
+//! 锁仅在初始化和取放时短暂持有，验证期间不持锁。
 
-use lic_verify::{PublicKeyRegistry, Verifier};
+use lic_verify::{LicenseConfig, VerifyError, Verifier};
 use once_cell::sync::Lazy;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 static VERIFIER: Lazy<Mutex<Option<Verifier>>> = Lazy::new(|| Mutex::new(None));
 
-/// 获取验证器（首次调用时按环境配置构建并缓存，之后复用）。
-pub fn verifier() -> Result<MutexGuard<'static, Option<Verifier>>, String> {
-    let mut guard = VERIFIER.lock().unwrap();
+/// 确保验证器已初始化（内部辅助）。
+fn ensure_init(guard: &mut std::sync::MutexGuard<'static, Option<Verifier>>) -> Result<(), String> {
     if guard.is_none() {
-        let state_dir = state_dir();
-        let keys = load_keys()?;
-        let v = Verifier::new(&state_dir, keys).map_err(|e| e.to_string())?;
-        *guard = Some(v);
+        let config = LicenseConfig::from_env().map_err(|e| e.to_string())?;
+        config.validate().map_err(|e| e.to_string())?;
+        **guard = Some(Verifier::from_config(config).map_err(|e| e.to_string())?);
     }
+    Ok(())
+}
+
+/// 在验证器上执行操作，最小化锁持有时间（CONC-01 修复）。
+///
+/// 锁仅在初始化（首次）和取放 Verifier 时短暂持有，
+/// 验证期间调用方闭包不持锁，允许其他线程并发初始化。
+pub fn with_verifier<F, R>(f: F) -> Result<R, String>
+where
+    F: FnOnce(&mut Verifier) -> Result<R, VerifyError>,
+{
+    // 1. 持锁初始化（仅首次）
+    let mut guard = VERIFIER.lock().map_err(|e| e.to_string())?;
+    ensure_init(&mut guard)?;
+
+    // 2. 取出 Verifier，释放锁
+    let mut verifier = guard.take().unwrap();
+    drop(guard);
+
+    // 3. 闭包执行（不持锁）
+    let result = f(&mut verifier);
+
+    // 4. 放回 Verifier，短暂持锁
+    let mut guard = VERIFIER.lock().map_err(|e| e.to_string())?;
+    *guard = Some(verifier);
+
+    result.map_err(|e| e.to_string())
+}
+
+/// 获取验证器（向后兼容，保持原有接口）。
+/// 注意：返回的 MutexGuard 在整个使用期间持有锁。
+/// 新代码建议使用 `with_verifier` 以减少锁竞争。
+pub fn verifier() -> Result<std::sync::MutexGuard<'static, Option<Verifier>>, String> {
+    let mut guard = VERIFIER.lock().unwrap();
+    ensure_init(&mut guard)?;
     Ok(guard)
-}
-
-fn load_keys() -> Result<PublicKeyRegistry, String> {
-    let mut reg = PublicKeyRegistry::new();
-    let raw = std::env::var("LIC_VERIFY_KEYS")
-        .ok()
-        .or_else(|| option_env!("LIC_EMBED_PUBLIC_KEYS").map(|s| s.to_string()))
-        .unwrap_or_default();
-    if raw.is_empty() {
-        return Ok(reg);
-    }
-    for pair in raw.split(';') {
-        let pair = pair.trim();
-        if pair.is_empty() {
-            continue;
-        }
-        let (kid, hex) = pair
-            .split_once('=')
-            .ok_or_else(|| format!("invalid key pair: {pair}"))?;
-        let bytes = hex::decode(hex.trim()).map_err(|e| format!("hex decode: {e}"))?;
-        if bytes.len() != 32 {
-            return Err(format!("public key must be 32 bytes, got {}", bytes.len()));
-        }
-        reg.add_bytes(kid.trim(), &bytes)?;
-    }
-    Ok(reg)
-}
-
-fn state_dir() -> std::path::PathBuf {
-    if let Ok(d) = std::env::var("LIC_VERIFY_STATE_DIR") {
-        return std::path::PathBuf::from(d);
-    }
-    default_state_dir()
-}
-
-fn default_state_dir() -> std::path::PathBuf {
-    #[cfg(windows)]
-    {
-        if let Ok(p) = std::env::var("PROGRAMDATA") {
-            return std::path::PathBuf::from(p).join("license_verify");
-        }
-        std::path::PathBuf::from("C:\\ProgramData\\license_verify")
-    }
-    #[cfg(not(windows))]
-    {
-        if let Ok(home) = std::env::var("HOME") {
-            return std::path::PathBuf::from(home).join(".local/share/license_verify");
-        }
-        std::path::PathBuf::from("/var/lib/license_verify")
-    }
 }

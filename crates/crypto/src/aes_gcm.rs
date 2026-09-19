@@ -9,16 +9,16 @@ pub type SymKey = [u8; 32];
 
 #[derive(Debug, Error)]
 pub enum EncryptionError {
-    #[error("aes-gcm encryption failed")]
-    Encrypt,
+    #[error("aes-gcm encryption failed: {0}")]
+    Encrypt(String),
 }
 
 #[derive(Debug, Error)]
 pub enum DecryptionError {
     #[error("invalid nonce length (expected 12)")]
     NonceLength,
-    #[error("aes-gcm decryption failed (wrong key or tampered)")]
-    Decrypt,
+    #[error("aes-gcm decryption failed (wrong key or tampered): {0}")]
+    Decrypt(String),
 }
 
 /// 用 `key` 加密 `plaintext`，返回 `nonce || ciphertext+tag`。
@@ -27,7 +27,7 @@ pub fn encrypt(key: &SymKey, plaintext: &[u8]) -> Result<Vec<u8>, EncryptionErro
     let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
     let ciphertext = cipher
         .encrypt(&nonce, plaintext)
-        .map_err(|_| EncryptionError::Encrypt)?;
+        .map_err(|e| EncryptionError::Encrypt(e.to_string()))?;
     let mut out = Vec::with_capacity(12 + ciphertext.len());
     out.extend_from_slice(nonce.as_slice());
     out.extend_from_slice(&ciphertext);
@@ -44,7 +44,7 @@ pub fn decrypt(key: &SymKey, blob: &[u8]) -> Result<Vec<u8>, DecryptionError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     cipher
         .decrypt(nonce, ciphertext)
-        .map_err(|_| DecryptionError::Decrypt)
+        .map_err(|e| DecryptionError::Decrypt(e.to_string()))
 }
 
 /// 使用显式 nonce 加密（用于固定结构文件，nonce 由调用方提供）。
@@ -56,7 +56,7 @@ pub fn encrypt_with_nonce(
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     cipher
         .encrypt(Nonce::from_slice(nonce), plaintext)
-        .map_err(|_| EncryptionError::Encrypt)
+        .map_err(|e| EncryptionError::Encrypt(e.to_string()))
 }
 
 /// 使用显式 nonce 解密。
@@ -68,7 +68,7 @@ pub fn decrypt_with_nonce(
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     cipher
         .decrypt(Nonce::from_slice(nonce), ciphertext)
-        .map_err(|_| DecryptionError::Decrypt)
+        .map_err(|e| DecryptionError::Decrypt(e.to_string()))
 }
 
 #[cfg(test)]

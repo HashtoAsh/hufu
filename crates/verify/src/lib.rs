@@ -7,6 +7,7 @@
 //! 离线场景下防复制已由机器绑定（mid）承担，nonce 消费仅保留给
 //! 「激活一次后由宿主自行记录状态」的集成方式。
 
+mod config;
 mod error;
 mod public_keys;
 mod replay;
@@ -17,6 +18,7 @@ use lic_hwinfo::{fuzzy_match, HardwareCode, HardwareMatch, RawHardwareCode, DEFA
 use lic_license::{decode, SignedLicense, PAYLOAD_VERSION};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use config::{ConfigError, LicenseConfig};
 pub use error::{VerifyError, VerifyResult};
 pub use public_keys::PublicKeyRegistry;
 pub use replay::ReplayGuard;
@@ -29,10 +31,23 @@ pub struct Verifier {
     replay: ReplayGuard,
     state: StateManager,
     threshold: f64,
+    config: LicenseConfig,
 }
 
 impl Verifier {
-    /// 创建验证器。`state_dir` 为状态文件目录（防回滚计数器 + nonce 池）。
+    /// 从配置创建验证器（推荐方式）。
+    pub fn from_config(config: LicenseConfig) -> Result<Self, VerifyError> {
+        let keys = PublicKeyRegistry::from_config(&config)?;
+        Ok(Self {
+            keys,
+            replay: ReplayGuard::open(&config.state_dir)?,
+            state: StateManager::open_with_tolerance(&config.state_dir, config.rollback_tolerance_secs)?,
+            threshold: DEFAULT_THRESHOLD,
+            config,
+        })
+    }
+
+    /// 创建验证器（向后兼容）。`state_dir` 为状态文件目录（防回滚计数器 + nonce 池）。
     pub fn new(
         state_dir: impl AsRef<std::path::Path>,
         keys: PublicKeyRegistry,
@@ -42,6 +57,7 @@ impl Verifier {
             replay: ReplayGuard::open(state_dir.as_ref())?,
             state: StateManager::open(state_dir.as_ref())?,
             threshold: DEFAULT_THRESHOLD,
+            config: LicenseConfig::default(),
         })
     }
 
@@ -115,7 +131,7 @@ impl Verifier {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .map_err(|_| VerifyError::StateCorrupt("system time".into()))?;
-        let iat_skew = iat_skew_tolerance();
+        let iat_skew = self.config.iat_skew_secs;
         if signed.license.iat > now.saturating_add(iat_skew) {
             return Err(VerifyError::NotYetValid);
         }
@@ -150,15 +166,6 @@ impl Verifier {
 pub fn generate_machine_code() -> Result<String, VerifyError> {
     let raw = RawHardwareCode::collect().map_err(|e| VerifyError::CollectFailed(e.to_string()))?;
     Ok(raw.machine_code())
-}
-
-/// 默认签发时间前移容差 300 秒；可经环境变量 `LIC_VERIFY_IAT_SKEW_SECS` 覆盖
-/// （修复评审 FUN-05：签发机与客户端时钟偏差大时可放宽）。
-fn iat_skew_tolerance() -> u64 {
-    std::env::var("LIC_VERIFY_IAT_SKEW_SECS")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(300)
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! 公钥注册表：编译期内嵌 + 运行时多 kid 共存（密钥轮换）。
 
+use crate::config::{ConfigError, LicenseConfig};
 use lic_crypto::PublicKey;
 use std::collections::HashMap;
 
@@ -12,6 +13,21 @@ pub struct PublicKeyRegistry {
 impl PublicKeyRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 从配置加载公钥（推荐方式）。
+    pub fn from_config(config: &LicenseConfig) -> Result<Self, ConfigError> {
+        let mut reg = Self::new();
+        for (kid, hex) in &config.public_keys {
+            let bytes = hex::decode(hex)
+                .map_err(|_| ConfigError::InvalidKeyFormat(kid.clone()))?;
+            if bytes.len() != 32 {
+                return Err(ConfigError::InvalidKeyLength(kid.clone(), bytes.len()));
+            }
+            reg.add_bytes(kid, &bytes)
+                .map_err(|e| ConfigError::InvalidKeyFormat(format!("{kid}: {e}")))?;
+        }
+        Ok(reg)
     }
 
     /// 注册一个公钥。

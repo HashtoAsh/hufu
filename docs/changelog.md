@@ -6,6 +6,18 @@
 
 ## [未发布]
 
+### 新增
+- 配置管理模块 (`crates/verify/src/config.rs`) — 集中化配置管理，类型安全的 `LicenseConfig` 结构体
+- 支持环境变量加载和验证，向后兼容现有配置方式
+
+### 变更
+- 优化 FFI 层 Mutex 锁粒度 (`with_verifier()` 函数) — 锁持有时间从整个验证过程缩短到初始化和取放 Verifier 时
+- 改进错误处理，保留原始错误上下文 (`aes_gcm.rs`, `argon2.rs`)
+
+### 修复
+- ERR-01：修复错误上下文丢失问题，`map_err(|_| ...)` 改为 `map_err(|e| ErrorVariant(e.to_string()))`
+- CONC-01：优化 Mutex 锁粒度，减少线程阻塞
+
 ## [1.1.0] - 2026-09-01
 
 ### 新增

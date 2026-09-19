@@ -2193,6 +2193,7 @@ dependencies = [
  "lic-license",
  "lic-verify",
  "once_cell",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

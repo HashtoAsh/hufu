@@ -185,25 +185,20 @@ fn verify_impl(
         }
     };
 
-    // 进程级单例（Mutex 串行化），首次调用时按环境配置初始化
-    let mut guard = match globals::verifier() {
-        Ok(g) => g,
-        Err(e) => {
-            set_err(&e);
-            return STATE_ERROR;
+    // 进程级单例（CONC-01 修复：with_verifier 最小化锁持有时间）
+    let result = globals::with_verifier(|verifier| {
+        if consume_nonce {
+            verifier.activate(key, supplied_hw.as_ref())
+        } else {
+            verifier.verify(key, supplied_hw.as_ref())
         }
-    };
-    let verifier = guard.as_mut().expect("verifier 首次调用已初始化");
-
-    let result = if consume_nonce {
-        verifier.activate(key, supplied_hw.as_ref())
-    } else {
-        verifier.verify(key, supplied_hw.as_ref())
-    };
+    });
     match result {
         Ok(_) => OK,
         Err(e) => {
-            let (code, msg) = err_to_code(&e);
+            // with_verifier 返回 String：初始化错误是 String，验证错误也是 String
+            // 用 err_to_code_from_str 做模糊匹配
+            let (code, msg) = err_to_code_from_str(&e);
             set_err(&msg);
             code
         }
@@ -282,6 +277,24 @@ fn err_to_code(e: &VerifyError) -> (c_int, String) {
         _ => OTHER,
     };
     (code, e.to_string())
+}
+
+/// 从错误字符串推断错误码（with_verifier 返回 String 时使用）。
+fn err_to_code_from_str(msg: &str) -> (c_int, String) {
+    let code = if msg.contains("machine mismatch") {
+        MACHINE_MISMATCH
+    } else if msg.contains("signature invalid") {
+        BAD_SIGNATURE
+    } else if msg.contains("license expired") {
+        EXPIRED
+    } else if msg.contains("replay detected") {
+        REPLAY
+    } else if msg.contains("clock rolled back") || msg.contains("state") {
+        STATE_ERROR
+    } else {
+        OTHER
+    };
+    (code, msg.to_string())
 }
 
 fn set_err(msg: &str) {

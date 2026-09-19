@@ -77,12 +77,14 @@
 | `LIC_VERIFY_KEYS` | 注册公钥（运行时） | `kid=hex64;kid2=hex64` | `key_001=9a3f...e1b2` |
 | `LIC_EMBED_PUBLIC_KEYS` | 注册公钥（编译期内嵌） | 同上 | 构建时通过 `env!` 设置 |
 | `LIC_VERIFY_STATE_DIR` | 状态文件目录 | 绝对路径 | `C:\ProgramData\myapp\lic` |
+| `LIC_VERIFY_IAT_SKEW_SECS` | 签发时间容差（秒） | 秒数 | `600` |
+| `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` | 回拨容差（秒） | 秒数 | `604800`（7天） |
 
 **公钥优先级**：`LIC_VERIFY_KEYS`（运行时）> `LIC_EMBED_PUBLIC_KEYS`（编译期）。
 
-> **进程内缓存**（2026-09-01，修复评审 SMELL-01/02）：验证库以进程级单例缓存验证器（含公钥注册表与状态目录），
-> 环境变量在**进程内首次调用**时读取一次并复用；同一进程内多线程调用被 Mutex 串行化。
-> 如需切换公钥/状态目录，请重启宿主进程。
+> **配置管理模块**（2026-09-01）：验证库提供 `LicenseConfig` 结构体，支持类型安全的配置管理。
+> 环境变量在**进程内首次调用**时读取一次并复用；同一进程内多线程调用被 `with_verifier()` 函数串行化，
+> 最小化锁持有时间，提高并发性能。
 
 **状态目录默认值**：
 - Windows: `%PROGRAMDATA%\license_verify\`
