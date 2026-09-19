@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-09-02
+
+### Fixed
+- **Fixed v1.2.0 compile error**: `SignedLicense` was both privately `use`d and `pub use`d in `lib.rs`, triggering E0252 and making v1.2.0 uncompilable
+- Fixed the `wrong_app_rejected` test using the non-existent `PublicKey::as_bytes()` (correct method is `to_bytes()`)
+
+### Changed
+- Workspace version 1.1.0 → 1.2.1, now aligned with the tag (previously the v1.2.0 tag still carried crate version 1.1.0)
+
 ## [1.2.0] - 2026-09-02
 
 ### Added

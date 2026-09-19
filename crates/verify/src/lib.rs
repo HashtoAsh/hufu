@@ -46,7 +46,7 @@ mod state;
 mod state_key;
 
 use lic_hwinfo::{fuzzy_match, HardwareCode, HardwareMatch, RawHardwareCode, DEFAULT_THRESHOLD};
-use lic_license::{decode, SignedLicense, PAYLOAD_VERSION};
+use lic_license::{decode, PAYLOAD_VERSION};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use config::{ConfigError, LicenseConfig};
@@ -365,7 +365,7 @@ mod tests {
         let mut config = LicenseConfig::default();
         config.public_keys.insert(
             "key_001".into(),
-            hex::encode(kp.public.as_bytes()),
+            hex::encode(kp.public.to_bytes()),
         );
         config.state_dir = dir.clone();
         config.app_id = Some("yreg_warehouse".into());
