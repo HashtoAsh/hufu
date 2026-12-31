@@ -51,4 +51,4 @@ Do not report security vulnerabilities in public issues. See [security.en.md](se
 
 ## License
 
-Contributed code will be released under the [MIT License](../LICENSE).
+Contributed code will be released under [MITNC-1.1](../LICENSE).

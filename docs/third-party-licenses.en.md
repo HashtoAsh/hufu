@@ -8,7 +8,7 @@ This file contains third-party license notices for the **Hufu (虎符)** project
 
 ## License Overview
 
-All third-party dependencies of this project (MIT-licensed) are compatible with the MIT License. No GPL dependencies found.
+This project is licensed under [MITNC-1.1](../LICENSE) (MIT + No Capture). All third-party dependencies use permissive licenses or documented weak-copyleft licenses; no GPL dependencies were found.
 
 | License | Count | Compliance Requirement |
 |---------|-------|----------------------|

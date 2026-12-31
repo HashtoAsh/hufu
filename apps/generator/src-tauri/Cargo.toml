@@ -3,7 +3,7 @@ name = "license-generator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [lib]
 name = "license_generator_lib"

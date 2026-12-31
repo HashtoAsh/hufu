@@ -95,4 +95,4 @@ Chinese originals: [docs](docs/)
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MITNC-1.1](LICENSE) (`LicenseRef-MITNC-1.1` · MIT + No Capture — free to use, excluding entities with asymmetric research restrictions / VIP gating; No Claude).

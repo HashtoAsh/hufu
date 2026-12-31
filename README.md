@@ -96,4 +96,4 @@ cargo build --release -p lic-ffi -p license-master -p license-generator
 
 ## License
 
-MIT（见 [LICENSE](LICENSE)）
+[MITNC-1.1](LICENSE)（`LicenseRef-MITNC-1.1` · MIT + No Capture，本项目无偿开放使用，但排除实施不对称研究限制/VIP 门槛的实体，No Claude）

@@ -17,7 +17,7 @@ version = "1.2.1"
 edition = "2021"
 rust-version = "1.74"
 authors = ["License System"]
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/HashtoAsh/hufu"
 
 [workspace.dependencies]

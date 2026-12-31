@@ -51,4 +51,4 @@ chore: 构建/工具链变更
 
 ## 许可证
 
-贡献的代码将在 [MIT License](../LICENSE) 下发布。
+贡献的代码将在 [MITNC-1.1](../LICENSE) 下发布。
