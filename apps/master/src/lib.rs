@@ -118,14 +118,18 @@ impl MasterService {
     }
 
     pub fn is_unlocked(&self) -> bool {
-        self.key.lock().unwrap().is_some()
+        self.key.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     /// 初始化密钥对并加密落盘（一次性操作）。返回公钥 hex。
     ///
     /// 完成后密钥即驻留内存，可立即签发。
     pub fn init_keys(&self, password: &str) -> Result<String, MasterError> {
+        if password.is_empty() {
+            return Err(MasterError::InvalidInput("私钥口令不能为空".into()));
+        }
         let kid = &self.config.kid;
+        lic_generator_core::validate_kid(kid)?;
         let gen = generate_keypair(kid);
         let blob = save_keyfile(kid, &gen.secret, password.as_bytes())?;
         let path = self.config.keys_dir.join(format!("{kid}.lickey"));
@@ -133,7 +137,7 @@ impl MasterService {
         std::fs::write(&path, blob).map_err(MasterError::Io)?;
 
         let public_hex = public_key_hex(&gen.public);
-        *self.key.lock().unwrap() = Some(LoadedKey {
+        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(LoadedKey {
             kid: kid.clone(),
             secret: gen.secret,
             public: gen.public,
@@ -146,6 +150,7 @@ impl MasterService {
     /// 口令通过 `Zeroizing` 保护，用完即清。
     pub fn unlock(&self, password: &str) -> Result<(), MasterError> {
         let pass = Zeroizing::new(password.to_string());
+        lic_generator_core::validate_kid(&self.config.kid)?;
         let path = self
             .config
             .keys_dir
@@ -153,7 +158,7 @@ impl MasterService {
         let blob = std::fs::read(&path).map_err(MasterError::Io)?;
         let (kid, secret) = load_keyfile(&blob, pass.as_bytes())?;
         let public = secret.public();
-        *self.key.lock().unwrap() = Some(LoadedKey {
+        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(LoadedKey {
             kid,
             secret,
             public,
@@ -176,7 +181,7 @@ impl MasterService {
         exp: u64,
         allow_dup: bool,
     ) -> Result<IssuedLicense, MasterError> {
-        let guard = self.key.lock().unwrap();
+        let guard = self.key.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = guard.as_ref().ok_or(MasterError::NotUnlocked)?;
 
         let app = app.trim();
@@ -232,7 +237,7 @@ impl MasterService {
 
     /// 本地自检验证（客户端侧为 `VerifyLicense`，此处供母端签发后立即校验）。
     pub fn verify(&self, license: &str, machine_code: &str) -> Result<SignedLicense, MasterError> {
-        let guard = self.key.lock().unwrap();
+        let guard = self.key.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = guard.as_ref().ok_or(MasterError::NotUnlocked)?;
 
         let hw = parse_hardware_code(machine_code.trim())
@@ -241,8 +246,11 @@ impl MasterService {
         let mut registry = PublicKeyRegistry::new();
         registry.add(loaded.kid.clone(), loaded.public);
 
-        // verify 幂等（修复评审 FUN-01 后不消费 nonce），状态目录可复用
-        let state_dir = std::env::temp_dir().join("license_master_verify");
+        // verify 幂等（修复评审 FUN-01 后不消费 nonce），但状态目录必须按实例隔离：
+        // 原先固定用 %TEMP%\license_master_verify，多个 MasterService（含并行测试、
+        // 多进程）会同时读写同一 state.bin 互相覆盖，表现为 StateCorrupt("state decrypt failed")。
+        // 改为随 keys_dir 隔离，实例之间天然不共享。
+        let state_dir = self.config.keys_dir.join("verify_state");
         let mut verifier = Verifier::new(&state_dir, registry).map_err(MasterError::Verify)?;
         verifier
             .verify(license, Some(&hw))

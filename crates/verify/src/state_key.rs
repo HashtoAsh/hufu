@@ -10,12 +10,48 @@
 //! 效果：同一份二进制在不同机器上使用不同密钥，源码/二进制泄露不再直接等于
 //! 状态文件可解密；攻击者需同时取得种子与目标机器设备身份。
 
+use lic_crypto::{decrypt, DecryptionError};
 use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::sync::OnceLock;
 
-/// 派生主状态密钥（nonce 池与防回滚共用）。
+/// 派生主状态密钥（nonce 池与防回滚共用，进程内首次计算后缓存，避免每次验证重复访问注册表）。
 pub fn state_key() -> [u8; 32] {
-    let seed = seed();
-    derive_key(&seed, &device_id())
+    static CACHED_KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    *CACHED_KEY.get_or_init(|| {
+        let seed = seed();
+        derive_key(&seed, &device_id())
+    })
+}
+
+/// 解密状态文件（`state.bin` / `nonce_pool.bin`）：优先使用当前派生密钥，失败时回退旧版固定密钥以支持平滑迁移。
+pub(crate) fn decrypt_state_blob(blob: &[u8]) -> Result<Vec<u8>, DecryptionError> {
+    match decrypt(&state_key(), blob) {
+        Ok(pt) => Ok(pt),
+        Err(_) => decrypt(&legacy_state_key(), blob),
+    }
+}
+
+/// 原子写入状态文件：先写入同目录临时文件并 `sync_all`，再重命名替换，防止崩溃或断电造成半截损坏文件。
+pub(crate) fn atomic_write(dir: &Path, filename: &str, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = dir.join(filename);
+    let tmp = dir.join(format!(
+        ".{filename}.{}.{}.tmp",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &target)
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res
 }
 
 /// 旧版固定密钥（v1.1 早期版本使用），仅用于平滑迁移解密旧状态文件。
@@ -62,8 +98,22 @@ fn seed() -> [u8; 32] {
 #[cfg(not(debug_assertions))]
 const _LIC_STATE_SEED_REQUIRED: () = {
     const LIC_STATE_SEED: Option<&str> = option_env!("LIC_STATE_SEED");
+    const fn is_valid_hex64(s: &str) -> bool {
+        let bytes = s.as_bytes();
+        if bytes.len() != 64 {
+            return false;
+        }
+        let mut i = 0;
+        while i < bytes.len() {
+            if !bytes[i].is_ascii_hexdigit() {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
     assert!(
-        matches!(LIC_STATE_SEED, Some(s) if s.len() == 64),
+        matches!(LIC_STATE_SEED, Some(s) if is_valid_hex64(s)),
         "release 构建必须设置 LIC_STATE_SEED（64 位 hex 随机值）"
     );
 };
@@ -84,12 +134,41 @@ fn device_id() -> String {
         }
         hostname_fallback()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        if let Ok(id) = std::fs::read_to_string("/etc/machine-id") {
-            let id = id.trim().to_string();
-            if !id.is_empty() {
-                return format!("machine-id:{id}");
+        if let Ok(out) = std::process::Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+        {
+            if out.status.success() {
+                if let Ok(text) = String::from_utf8(out.stdout) {
+                    for line in text.lines() {
+                        if let Some(pos) = line.find("\"IOPlatformUUID\"") {
+                            if let Some(eq) = line[pos..].find('=') {
+                                let rhs = line[pos + eq + 1..].trim().trim_matches('"').trim();
+                                let stripped = rhs.replace('-', "");
+                                let is_placeholder = stripped.is_empty()
+                                    || stripped.bytes().all(|b| b == b'0')
+                                    || stripped.bytes().all(|b| b == b'f' || b == b'F');
+                                if !is_placeholder {
+                                    return format!("mac-uuid:{rhs}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        hostname_fallback()
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+            if let Ok(id) = std::fs::read_to_string(p) {
+                let id = id.trim().to_string();
+                if !id.is_empty() {
+                    return format!("machine-id:{id}");
+                }
             }
         }
         hostname_fallback()

@@ -12,22 +12,24 @@ Thank you for your interest in the Hufu project. Below are guidelines for contri
 
 ## Build
 
-```bash
+```powershell
 # All tests
-cargo test -p lic-verify -p lic-e2e-tests -p license-master
+cargo test -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master
 
-# Release artifacts (LIC_STATE_SEED must be set)
-$env:LIC_STATE_SEED = '<64-char hex random value>'
+# Release artifacts (compile-time security boundaries must be set)
+$env:LIC_EMBED_PUBLIC_KEYS = 'key_001=<64-char hex public key>'
+$env:LIC_EMBED_APP_ID      = 'your_app_id'
+$env:LIC_STATE_SEED        = '<64-char hex random value>'
 cargo build --release -p lic-ffi -p license-master -p license-generator
 ```
 
-> `LIC_STATE_SEED` is the state-key derivation seed. **Never commit it.** Must be set for release builds.
+> `LIC_STATE_SEED`, `LIC_EMBED_PUBLIC_KEYS`, and `.lickey` private-key files **must never be committed**. All three compile-time variables should be set for production release builds.
 
 ## Code Standards
 
 - Pass `cargo clippy -- -D warnings`
 - Pass `cargo fmt --check`
-- All crate tests must pass (currently 48/48)
+- All unit, FFI, and integration tests across crates must pass
 
 ## Commit Convention
 

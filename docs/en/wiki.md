@@ -56,19 +56,25 @@ Your software only needs to do three things:
 
 ### 1.2 C ABI interface
 
-The verification library exports 4 C functions (`extern "C"`, C calling convention):
+The verification library exports 6 C functions (`extern "C"`, C calling convention):
 
 ```c
-// 生成当前机器的机器码（64 字符 hex 字符串）
+// Generate the current machine's 64-char hex full code (display/cross-check only)
 int GenerateMachineCode(char* out_buffer, int buffer_size);
 
-// 验证激活码（machine_code 传 NULL，库内部自动采集）
+// Generate the current machine's compact hardware code (board_hash:disk_hash, preferred for issuing)
+int GenerateMachineCodeEx(char* out_buffer, int buffer_size);
+
+// Idempotent license verification (pass NULL for machine_code to collect internally)
 int VerifyLicense(const char* license_key, const char* machine_code);
 
-// 从文件读取激活码并验证
+// One-time activation (consumes nonce; repeated activation returns -4)
+int ActivateLicense(const char* license_key, const char* machine_code);
+
+// Load a license key from a file and verify it (missing or empty file returns 0)
 int VerifyLicenseFile(const char* file_path);
 
-// 获取最近一次错误的描述（线程本地）
+// Retrieve the most recent thread-local error message
 int GetLastErrorMsg(char* out_buffer, int buffer_size);
 ```
 
@@ -317,30 +323,48 @@ extern "C" {
 package main
 
 import (
-    "fmt"
+    "runtime"
     "syscall"
     "unsafe"
 )
 
 var (
-    dll             = syscall.NewLazyDLL("license_verify.dll")
-    procVerify      = dll.NewProc("VerifyLicense")
-    // procGenMachine 绑定 GenerateMachineCodeEx（紧凑格式），输出可直接作母端 license-master issue --mid 参数
-    procGenMachine  = dll.NewProc("GenerateMachineCodeEx")
-    procLastError   = dll.NewProc("GetLastErrorMsg")
+    dll            = syscall.NewLazyDLL("license_verify.dll")
+    procVerify     = dll.NewProc("VerifyLicense")
+    // Bind GenerateMachineCodeEx (compact format), ready for license-master issue --mid
+    procGenMachine = dll.NewProc("GenerateMachineCodeEx")
+    procLastError  = dll.NewProc("GetLastErrorMsg")
 )
 
 func VerifyLicense(key string) int32 {
-    cKey, _ := syscall.UTF16PtrFromString(key)
+    // Note: C ABI expects UTF-8/ASCII char*; always use BytePtrFromString (never UTF16PtrFromString)
+    cKey, err := syscall.BytePtrFromString(key)
+    if err != nil {
+        return -100
+    }
     r, _, _ := procVerify.Call(uintptr(unsafe.Pointer(cKey)), 0)
+    runtime.KeepAlive(cKey)
     return int32(r)
 }
 
-// GenerateMachineCodeEx 生成紧凑机器码（board_hash:disk_hash），供用户提交给管理员签发，可直接作母端 license-master issue --mid 参数
+// GenerateMachineCodeEx returns compact board_hash:disk_hash for submission to license-master issue --mid
 func GenerateMachineCodeEx() string {
     buf := make([]byte, 256)
-    n, _, _ := procGenMachine.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(256))
-    if n <= 0 { return "" }
+    r, _, _ := procGenMachine.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+    n := int32(r) // cast unsigned uintptr to signed int32 before checking <= 0
+    if n <= 0 {
+        return ""
+    }
+    return string(buf[:n-1])
+}
+
+func GetLastErrorMsg() string {
+    buf := make([]byte, 512)
+    r, _, _ := procLastError.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+    n := int32(r)
+    if n <= 0 {
+        return ""
+    }
     return string(buf[:n-1])
 }
 ```
@@ -440,16 +464,16 @@ public class LicenseGuard {
 
 ### 5.6 Node.js
 
-Node.js loads dynamically with `koffi` (modern, no compilation required) or `ffi-napi`:
+Node.js loads dynamically with `koffi` (modern, no compilation required):
 
 ```javascript
 const koffi = require('koffi');
 
 const lib = koffi.load('license_verify.dll');
-// GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作母端 license-master issue --mid 参数
-const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(char* buf, int size)');
+// GenerateMachineCodeEx outputs compact board_hash:disk_hash, ready for license-master issue --mid
+const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(uint8_t* outBuffer, int bufferSize)');
 const VerifyLicense = lib.func('int VerifyLicense(const char* key, const char* mcode)');
-const GetLastErrorMsg = lib.func('int GetLastErrorMsg(char* buf, int size)');
+const GetLastErrorMsg = lib.func('int GetLastErrorMsg(uint8_t* outBuffer, int bufferSize)');
 
 function isLicensed(key) {
   return VerifyLicense(key, null) === 1;
@@ -491,18 +515,29 @@ function machineCode() {
 | Item | Description |
 |----|------|
 | `license_verify.dll` | Place it in the same directory as the program executable (when dynamically linked) |
-| Public key configuration | One of the two: environment variable `LIC_VERIFY_KEYS`, or compile-time embedding via `LIC_EMBED_PUBLIC_KEYS` |
+| Public key configuration | **Compile-time embedded** `LIC_EMBED_PUBLIC_KEYS` (runtime `LIC_VERIFY_KEYS` only applies in debug builds) |
 | State directory | Defaults to `%PROGRAMDATA%\license_verify\`; can be overridden with `LIC_VERIFY_STATE_DIR` |
+| Product identifier check | **Compile-time embedded** `LIC_EMBED_APP_ID` (e.g. `yreg_warehouse`) rejects codes issued for another product |
 | Directory permissions | The state directory needs read/write permissions (it stores the rollback-protection counter and the nonce pool) |
 | License key storage | Your program saves it itself (file/registry), written after the first successful activation |
 
 **Public key configuration format**:
 
 ```text
-LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
+LIC_EMBED_PUBLIC_KEYS=key_001=<64-char public key hex>;key_002=<64-char public key hex>
 ```
 
 > The public key hex is shown on the generator's "Key Management" page. Multiple kids can coexist (key rotation).
+
+**Product identifier check** (recommended):
+
+```text
+LIC_EMBED_APP_ID=yreg_warehouse
+```
+
+When set, the license payload's `app` field is compared after signature verification; a mismatch
+rejects activation (message `app mismatch`). Unset means no check. This prevents activation codes
+issued for another product (under the same signing key) from activating this product.
 
 ---
 
@@ -512,7 +547,7 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 The mainboard was replaced. Regenerate the machine code and submit it to the administrator for re-issuance.
 
 **Q2: Verification returns -2 (invalid signature)?**
-The client's public key does not match the private key that issued the license key, or the license key has been tampered with. Check that the public key hex and kid in `LIC_VERIFY_KEYS` are consistent.
+The client's public key does not match the private key that issued the license key, or the license key has been tampered with. Check that the public key hex and kid embedded as `LIC_EMBED_PUBLIC_KEYS` at build time are consistent.
 
 **Q3: Verification returns -4 (replay)?**
 Only `ActivateLicense` (the one-time activation API) returns it. The regular "verify at every startup" flow uses `VerifyLicense`; the same license key can pass verification repeatedly and never returns -4.
@@ -521,7 +556,19 @@ Only `ActivateLicense` (the one-time activation API) returns it. The regular "ve
 No. Disk weight is 0.3 and mainboard weight is 0.7; only a mainboard replacement triggers re-activation (when mainboard collection fails, it fails closed and is rejected outright).
 
 **Q5: How do I isolate different applications?**
-Specify an `app` identifier when issuing; the `app` in the license key participates in the signature, so license keys of different apps cannot be used interchangeably.
+
+**Preferred** (multi-product commercial setups): **use a separate key pair per product** —
+`license-master init --kid <product-kid> --dir <dedicated dir>` — and embed only that product's public key.
+Cross-product isolation then rests on **cryptography** (another product's code simply fails to verify),
+independent of any string.
+
+**Secondary**: also embed `LIC_EMBED_APP_ID` and compare the payload `app` field after signature
+verification, as defence in depth.
+
+> ⚠️ **The `app` identifier must never change once released.** It is covered by the signature, so
+> changing it invalidates **every activation code ever issued** for that product. It is an opaque
+> identifier **decoupled** from the product's display name; product renames (localised or brand)
+> must **not** change this string.
 
 **Q6: Can it be used without a network?**
 Yes. The system runs completely offline; the verification library has zero runtime dependencies.
@@ -540,4 +587,7 @@ Yes. The system runs completely offline; the verification library has zero runti
 
 ## Appendix: Linux / macOS Notes
 
-> **2026-09-01 update (fail-closed)**: hardware collection on non-Windows platforms is not yet implemented, and the collection functions return an error — **non-Windows platforms currently cannot be activated** (access is refused rather than machine binding being skipped). If you need cross-platform onboarding, first add the hardware-collection implementation for the target platform (Linux: `dmidecode`/`machine-id`; macOS: IOKit).
+> **Cross-platform support (zero external dependencies, fail-closed)**:
+> - **Linux**: collects the board dimension from `/sys/class/dmi/id/board_serial` → `product_uuid` → `dmidecode` → `/etc/machine-id`, and the disk dimension from `/sys/block/*/device/serial` (skipping virtual and removable block devices) → `lsblk`.
+> - **macOS**: collects the board dimension via IOKit `ioreg` (`IOPlatformExpertDevice`: `IOPlatformSerialNumber` → `IOPlatformUUID`), and the disk dimension via `ioreg` / `system_profiler`.
+> - All platforms enforce **fail-closed** semantics: if no valid board/system identifier can be obtained, collection returns an error and refuses activation rather than allowing empty values through.

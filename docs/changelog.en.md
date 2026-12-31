@@ -8,6 +8,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security
+- **Fixed the trusted public key being overridable through a runtime environment variable (high severity)**: `crates/ffi/src/globals.rs` previously used `LicenseConfig::from_env()` in release builds where runtime `LIC_VERIFY_KEYS` overrode compile-time `LIC_EMBED_PUBLIC_KEYS`. An attacker could inject their own public key under the **same kid** and self-sign licenses. Now closed: release FFI strictly uses `from_embedded_only()`, and `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID` are compiled out in release builds (retained only in debug builds for local testing)
+- **Fixed a heap buffer over-read UB in `VerifyLicenseFile` (high severity)**: `crates/ffi/src/lib.rs` passed a non-NUL-terminated Rust `String::as_ptr()` directly to `VerifyLicense` (`CStr::from_ptr`), reading past the heap allocation and risking spurious verification failures or segfaults; `VerifyLicenseFile` now calls the safe Rust `&str` verification path directly
+- **Fixed a multi-threaded split-brain race in FFI `with_verifier` (high severity)**: `globals.rs` previously took the singleton `Verifier` out to `None` while releasing the mutex during verification, causing concurrent threads to re-initialize duplicate `Verifier` instances, allow multiple concurrent `ActivateLicense` calls with the same key to succeed (bypassing replay protection), and clobber `state.bin`; hardware collection now runs outside the lock while verification and state persistence are strictly serialized inside the lock, verified by an 8-thread concurrent activation regression test
+- **Fixed stepwise clock-rollback bypass (medium severity)**: `StateManager::advance` previously overwrote `last_verified` with `now`, allowing an attacker to step the clock backward by less than the 7-day tolerance repeatedly to extend expired licenses indefinitely; `last_verified` now tracks a monotonic high-water mark `max(last_verified, now)` and verifies the on-disk `monotonic_counter` against older `state.bin` snapshot rollbacks
+- **Hardened keyfile zeroization and `kid` validation**: `lic-generator-core` now wraps derived keys and plaintext key buffers in `Zeroizing` across all early-error return paths, adds `validate_kid` to reject `=`, `;`, and whitespace in key IDs, and persists state files via crash-safe atomic temp-file renames
+
+### Changed
+- **Security boundaries are now always embedded at compile time**: `LIC_EMBED_PUBLIC_KEYS` (keys), `LIC_EMBED_APP_ID` (product id, new), and `LIC_STATE_SEED` (state seed) take compile-time values only in release builds; operational settings (`LIC_VERIFY_STATE_DIR`, time tolerances) remain runtime-configurable
+- The product identifier moved from runtime `LIC_VERIFY_APP_ID` to compile-time **`LIC_EMBED_APP_ID`** (runtime override honoured in debug builds only)
+- `LicenseConfig::from_env()` semantics adjusted: identical to `from_embedded_only()` in release; runtime overrides enabled in debug builds only
+- Windows disk collection now sorts drives deterministically by `DeviceID`, prefers non-USB fixed physical disks, and filters extended SMBIOS/OEM placeholder strings (e.g., `"Default string"`, all-zero / all-F UUIDs)
+- Process-level `OnceLock` caching for `state_key()` avoids repeated registry reads on every verification
+
+### Added
+- **Zero-dependency cross-platform hardware collection (Linux & macOS, fail-closed)**: implemented Linux (`/sys/class/dmi/id` / `dmidecode` / `/etc/machine-id` + `/sys/block` / `lsblk`) and macOS (IOKit `ioreg` `IOPlatformExpertDevice` + `IOBlockStorageDevice` / `system_profiler`) hardware collectors plus macOS `IOPlatformUUID` derivation in `state_key`
+- Security & concurrency regression tests: `embedded_only_ignores_runtime_env`, `operational_env_still_honoured`, `app_id_none_skips_check`, `stepwise_clock_rollback_blocked`, `state_file_counter_rollback_detected`, `verify_license_file_and_error_codes_end_to_end`, `concurrent_activate_allows_exactly_one_winner`
+- `LIC_EMBED_APP_ID` compile-time variable: enforces payload `app` matching after signature verification (unset means no check, backward compatible)
+- One-click `kid=hex` compile-time config copy button in the Tauri Generator UI
+
+### Fixed
+- **Fixed the product identifier check being inert**: wired `LIC_EMBED_APP_ID` into configuration loading so `LicenseConfig.app_id` is actively enforced
+- **Fixed blank tab switching and Tauri v2 clipboard in the Generator GUI**: `apps/generator/dist/index.html` marked `#page-issue` and `#page-verify` with `hidden`, which `main.js` never cleared when toggling `.active`, rendering both tabs blank; updated tab switching, adapted `window.__TAURI__.clipboardManager`, and enforced fail-closed non-empty board dimension and past-expiration checks in the Generator backend
+- **Fixed runtime failure in `examples/rust-master`**: corrected the 33-character disk hex typo to a valid 32-character hex digest
+- **Fixed 64-bit pointer truncation risk in `examples/python` and added non-interactive CLI support across language examples**: declared explicit `ctypes` `argtypes`/`restype`, fixed the Go Wiki `syscall.UTF16PtrFromString` UTF-16 encoding bug and unsigned return-length check, and added CLI argument support to Python / Node.js / C# / Go / Java examples
+- **Fixed FFI error-code mapping and unwind safety**: replaced fragile substring matching (`err_to_code_from_str`) with structural `VerifyError` matching and wrapped all `extern "C"` entry points in `catch_unwind`
+- **Fixed Master CLI mutual-exclusion expiry validation and `verify` state-directory race**: enforced mutual exclusion across `--exp` / `--days` / `--never` (rejecting `--days 0`), isolated verification state per `keys_dir`, and aligned `apps/master` & `apps/generator` versions to `1.2.1`
+
+### Documentation
+- Added the missing Section 10 ("Configuration Management") to `docs/en/technical-design.md`, corrected `.lickey` 12-byte magic offset tables, fixed `-p lic-ffi` build commands, updated key-rotation instructions, and synchronized bilingual docs
+- Clarified that **the `app` identifier must never change once released** (signature-covered); multi-product setups should use a dedicated key pair per product as primary cryptographic isolation, with `app` check as defence in depth
+
 ## [1.2.1] - 2026-09-02
 
 ### Fixed

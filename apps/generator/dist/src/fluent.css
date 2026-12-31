@@ -52,6 +52,7 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 
 html, body {
   height: 100%;
@@ -146,6 +147,7 @@ body { display: flex; flex-direction: column; }
   padding: 24px 32px;
 }
 .page { animation: fadeIn 180ms ease; }
+.page.active { display: block; }
 .page:not(.active) { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 

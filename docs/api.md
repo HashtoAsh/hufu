@@ -70,21 +70,35 @@
 
 ### 1.3 环境变量配置
 
-验证库通过环境变量配置公钥与状态目录，无需修改代码即可部署。
+**安全边界（可信公钥、产品标识）一律编译期内嵌，运行时环境变量不参与信任判定。**
 
-| 环境变量 | 作用 | 格式 | 示例 |
-|----------|------|------|------|
-| `LIC_VERIFY_KEYS` | 注册公钥（运行时） | `kid=hex64;kid2=hex64` | `key_001=9a3f...e1b2` |
-| `LIC_EMBED_PUBLIC_KEYS` | 注册公钥（编译期内嵌） | 同上 | 构建时通过 `env!` 设置 |
-| `LIC_VERIFY_STATE_DIR` | 状态文件目录 | 绝对路径 | `C:\ProgramData\myapp\lic` |
-| `LIC_VERIFY_IAT_SKEW_SECS` | 签发时间容差（秒） | 秒数 | `600` |
-| `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` | 回拨容差（秒） | 秒数 | `604800`（7天） |
+| 变量 | 类别 | 作用 | 格式 | 示例 |
+|----------|------|------|------|------|
+| `LIC_EMBED_PUBLIC_KEYS` | **安全边界（编译期）** | 可信公钥，release 下唯一来源 | `kid=hex64;kid2=hex64` | 构建时设置 |
+| `LIC_EMBED_APP_ID` | **安全边界（编译期）** | 期望产品标识，比对载荷 `app` | 字符串 | `yreg_warehouse` |
+| `LIC_STATE_SEED` | **安全边界（编译期）** | 防回滚状态密钥派生种子 | 64 位 hex | 见构建说明 |
+| `LIC_VERIFY_STATE_DIR` | 运维项（运行时） | 状态文件目录 | 绝对路径 | `C:\ProgramData\myapp\lic` |
+| `LIC_VERIFY_IAT_SKEW_SECS` | 运维项（运行时） | 签发时间容差（秒） | 秒数 | `600` |
+| `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` | 运维项（运行时） | 回拨容差（秒） | 秒数 | `604800`（7天） |
+| `LIC_VERIFY_KEYS` | **仅 debug** | 运行时注册公钥 | 同上 | 仅开发构建生效 |
+| `LIC_VERIFY_APP_ID` | **仅 debug** | 运行时产品标识 | 字符串 | 仅开发构建生效 |
 
-**公钥优先级**：`LIC_VERIFY_KEYS`（运行时）> `LIC_EMBED_PUBLIC_KEYS`（编译期）。
+> **为什么公钥不能走运行时环境变量**：本机任意用户都能设置环境变量。若公钥可从运行时读取，
+> 攻击者用**同名 kid** 注入自己的公钥即可自签激活码、让全部校验通过——编译期内嵌的信任根形同虚设。
+> 该绕过路径已实测复现并封堵（内嵌厂商公钥的 DLL，设一个环境变量即接受攻击者自签的激活码）。
+>
+> 因此 `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID` **只在 debug 构建生效**，release 下被编译剔除。
+
+**产品标识（`LIC_EMBED_APP_ID`）**：内嵌后，验签通过时会额外比对激活码载荷中的 `app` 字段；
+不一致返回 `app mismatch`，激活被拒。未设置则不校验。
+校验刻意放在验签**之后**，避免未验签即泄露期望值。
+
+> ⚠️ **`app` 标识一经发布，永久不得更改。**
+> 它被签名覆盖，更改等于作废该产品**所有已签发**的激活码。
+> 它是与产品显示名**解耦**的不透明标识：产品改名（中文名/英文名/品牌）时**不要**动这个字符串。
 
 > **配置管理模块**（2026-09-01）：验证库提供 `LicenseConfig` 结构体，支持类型安全的配置管理。
-> 环境变量在**进程内首次调用**时读取一次并复用；同一进程内多线程调用被 `with_verifier()` 函数串行化，
-> 最小化锁持有时间，提高并发性能。
+> 环境变量在**进程内首次调用**时读取一次并复用；耗时的硬件采集在锁外完成，单次验签与状态持久化由 `with_verifier()` 互斥锁严格串行化。
 
 **状态目录默认值**：
 - Windows: `%PROGRAMDATA%\license_verify\`
@@ -262,11 +276,11 @@ int GetLastErrorMsg(char* outBuffer, int bufferSize);
 ┌─────────────────────────────────────────────────┐
 │  首次运行（未激活）                                │
 │                                                   │
-│  GenerateMachineCode(buf, 256)                    │
+│  GenerateMachineCodeEx(buf, 256)                  │
 │      ↓                                            │
-│  显示机器码 → 用户提交给管理员                      │
+│  显示紧凑机器码 → 用户提交给管理员                  │
 │      ↓                                            │
-│  管理员用生成器签发激活码 → 用户拿到激活码           │
+│  管理员用生成器/母端签发激活码 → 用户拿到激活码      │
 │      ↓                                            │
 │  VerifyLicense(licenseKey, NULL)                  │
 │      ↓                                            │
@@ -465,12 +479,29 @@ registry.add_bytes("key_001", &[u8; 32])?;     // 32 字节原始公钥
 registry.get("key_001");                        // → Option<&PublicKey>
 ```
 
-**验证器**
+**配置与验证器**
 
 ```rust
+pub struct LicenseConfig {
+    pub public_keys: HashMap<String, String>,
+    pub state_dir: PathBuf,
+    pub iat_skew_secs: u64,
+    pub rollback_tolerance_secs: u64,
+    pub app_id: Option<String>,
+}
+
+impl LicenseConfig {
+    /// 生产推荐入口：仅使用编译期内嵌 LIC_EMBED_PUBLIC_KEYS / LIC_EMBED_APP_ID
+    pub fn from_embedded_only() -> Result<Self, ConfigError>;
+    /// 开发便利入口：release 下等价于 from_embedded_only，仅 debug 允许运行时覆盖
+    pub fn from_env() -> Result<Self, ConfigError>;
+    pub fn validate(&self) -> Result<(), ConfigError>;
+}
+
 pub struct Verifier { /* ... */ }
 
 impl Verifier {
+    pub fn from_config(config: LicenseConfig) -> Result<Self, VerifyError>;
     pub fn new(state_dir: impl AsRef<Path>, keys: PublicKeyRegistry)
         -> Result<Self, VerifyError>;
     pub fn with_threshold(self, threshold: f64) -> Self;
@@ -483,7 +514,7 @@ impl Verifier {
 }
 ```
 
-`machine_code` 传 `None` 时，库内部自动采集当前机器硬件码。
+`machine_code` 传 `None` 时，库内部自动采集当前机器硬件码。`lic-verify` 同时重导出 `SignedLicense`。
 
 **错误类型**
 
@@ -492,15 +523,17 @@ pub enum VerifyError {
     BadLicense(String),      // 解码失败 / 载荷版本不支持
     UnknownKid,              // 未知密钥标识
     BadSignature,            // 签名无效
+    WrongApp(String),        // 产品标识 app 不匹配（验签通过后校验）
     NotYetValid,             // 尚未生效
     Expired,                 // 已过期
     ReplayDetected,          // 重放（仅 activate 返回）
     MachineMismatch,         // 机器不匹配
     BadHardwareCode,         // 硬件码格式错误
     CollectFailed(String),   // 硬件采集失败
-    StateCorrupt(String),    // 状态文件损坏
+    StateCorrupt(String),    // 状态文件损坏或计数器回滚
     ClockRolledBack,         // 系统时钟回拨
     Io(String),              // IO 错误
+    Config(String),          // 配置无效（如未配置公钥）
 }
 ```
 
@@ -523,6 +556,7 @@ pub fn generate_keypair(kid: impl Into<String>) -> GeneratedKey;
 **私钥文件存储**
 
 ```rust
+pub fn validate_kid(kid: &str) -> Result<(), KeyStoreError>;
 pub fn save_keyfile(kid: &str, secret: &SecretKey, password: &[u8])
     -> Result<Vec<u8>, KeyStoreError>;
 pub fn load_keyfile(blob: &[u8], password: &[u8])
@@ -594,10 +628,10 @@ SHA-256(board_hash || "|" || disk_hash || "|")
 
 ```
 偏移    长度    内容
-0       14      魔数 "LICPRIVKEYv1"
-14      16      Argon2id salt
-30      12      AES-GCM nonce
-42      可变    ciphertext + GCM tag
+0       12      魔数 "LICPRIVKEYv1"
+12      16      Argon2id salt
+28      12      AES-GCM nonce
+40      可变    ciphertext + 16B GCM tag
 ```
 
 密文内容：`[1B kid长度][kid字节][32B Ed25519私钥]`

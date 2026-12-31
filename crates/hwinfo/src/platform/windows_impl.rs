@@ -32,6 +32,9 @@ struct Win32ComputerSystemProduct {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct Win32DiskDrive {
+    #[serde(rename = "DeviceID")]
+    device_id: Option<String>,
+    interface_type: Option<String>,
     serial_number: Option<String>,
 }
 
@@ -64,14 +67,50 @@ pub fn collect() -> Result<crate::RawHardwareCode, HwError> {
             "SELECT UUID FROM Win32_ComputerSystemProduct",
         )
         .map_err(|e| HwError::Collect(format!("SystemUUID: {e}")))?
-        .and_then(|p| p.uuid),
+        .and_then(|p| p.uuid)
+        .and_then(|u| crate::platform::clean(&u)),
     };
 
-    let disk = query_first::<Win32DiskDrive>(&wmi, "SELECT SerialNumber FROM Win32_DiskDrive")
-        .map_err(|e| HwError::Collect(format!("Disk: {e}")))?
-        .and_then(|d| d.serial_number);
+    // fail-closed：主板与 SMBIOS UUID 均无效时立即拒绝激活
+    if board.is_none() {
+        return Err(HwError::Collect(
+            "unable to determine valid Windows board serial or SMBIOS UUID (fail-closed)".into(),
+        ));
+    }
+
+    let disks: Vec<Win32DiskDrive> = wmi
+        .raw_query("SELECT DeviceID, InterfaceType, SerialNumber FROM Win32_DiskDrive")
+        .map_err(|e| HwError::Collect(format!("Disk: {e}")))?;
+    let disk = select_primary_disk_serial(disks);
 
     build_hardware_code(board, disk)
+}
+
+/// 按 `DeviceID` 稳定排序（如 `PHYSICALDRIVE0` 优先），优先选择非 USB 固定磁盘的有效序列号，
+/// 防止插入 U 盘/移动硬盘导致 WMI 枚举顺序漂移。
+fn select_primary_disk_serial(mut disks: Vec<Win32DiskDrive>) -> Option<String> {
+    disks.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+
+    // 第一轮：优先非 USB 物理磁盘
+    for d in &disks {
+        let is_usb = d
+            .interface_type
+            .as_deref()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("USB"));
+        if !is_usb {
+            if let Some(serial) = d.serial_number.as_deref().and_then(crate::platform::clean) {
+                return Some(serial);
+            }
+        }
+    }
+
+    // 第二轮：兜底任意有有效序列号的磁盘
+    for d in &disks {
+        if let Some(serial) = d.serial_number.as_deref().and_then(crate::platform::clean) {
+            return Some(serial);
+        }
+    }
+    None
 }
 
 fn query_first<T: for<'de> serde::Deserialize<'de>>(

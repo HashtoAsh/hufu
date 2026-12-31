@@ -72,13 +72,19 @@ Using Windows + C# as an example:
 
 **Step 1**: Copy `license_verify.dll` to the application output directory.
 
-**Step 2**: Set an environment variable to register the public key:
+**Step 2**: Embed the public key and product id at compile time:
 
 ```
-set LIC_VERIFY_KEYS=key_001=9a3f...e1b2
+set LIC_EMBED_PUBLIC_KEYS=key_001=9a3f...e1b2
+set LIC_EMBED_APP_ID=yreg_warehouse
 ```
 
 Obtain the public key hex from the generator (see [1.3](#13-generate-a-key-pair)).
+
+> ⚠️ **Do not register the public key on the client via `LIC_VERIFY_KEYS`.** Runtime environment
+> variables can be injected by any local user; an attacker replacing the key under the same kid could
+> then self-sign licenses. Trusted keys must be embedded at compile time.
+> (`LIC_VERIFY_KEYS` only takes effect in debug builds and is compiled out in release.)
 
 **Step 3**: Call the verification:
 
@@ -249,27 +255,26 @@ go run main.go
 
 ### 3.4 Node.js
 
-**Project file**: `examples/nodejs/verify_example.js`
+**Project file**: `examples/nodejs/verify_example.js` (uses `koffi`, requiring no native C++ build toolchain)
 
 ```javascript
-const ffi = require('ffi-napi');
+const koffi = require('koffi');
 
-const lib = new ffi.Library('./license_verify', {
-  GenerateMachineCodeEx: ['int', ['char*', 'int']],
-  VerifyLicense: ['int', ['string', 'string']],
-  GetLastErrorMsg: ['int', ['char*', 'int']],
-});
+const lib = koffi.load('./license_verify.dll');
+const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(uint8_t* outBuffer, int bufferSize)');
+const VerifyLicense = lib.func('int VerifyLicense(const char* licenseKey, const char* machineCode)');
+const GetLastErrorMsg = lib.func('int GetLastErrorMsg(uint8_t* outBuffer, int bufferSize)');
 
 function getMachineCode() {
   const buf = Buffer.alloc(256);
-  // GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作为母端 license-master issue --mid 参数
-  const len = lib.GenerateMachineCodeEx(buf, 256);
+  // GenerateMachineCodeEx outputs compact board_hash:disk_hash ready for license-master issue --mid
+  const len = GenerateMachineCodeEx(buf, buf.length);
   if (len < 0) throw new Error(getError());
   return buf.toString('utf8', 0, len - 1);
 }
 
 function verify(licenseKey) {
-  return lib.VerifyLicense(licenseKey, null) === 1;
+  return VerifyLicense(licenseKey, null) === 1;
 }
 ```
 
@@ -348,7 +353,7 @@ int main() {
         printf("Machine code: %s\n", mcode);
     }
 
-    const char* license = "eyJ2ZXIiOiIxLjEi..."; // 用户输入
+    const char* license = "eyJ2ZXIiOiIxLjIi..."; // User input
     int result = VerifyLicense(license, NULL);
     if (result != 1) {
         char err[512];
@@ -390,13 +395,13 @@ The generator is a Tauri desktop application with a Windows 10 Fluent Design sty
 
 ### 4.3 Key Rotation
 
-Multiple keys can coexist: after generating a new key pair, append the new public key to `LIC_VERIFY_KEYS`:
+Multiple keys can coexist: after generating a new key pair, append the new public key to the compile-time embedded `LIC_EMBED_PUBLIC_KEYS` variable when rebuilding the verification library:
 
-```
-LIC_VERIFY_KEYS=key_001=aaa...;key_002=bbb...
+```text
+LIC_EMBED_PUBLIC_KEYS=key_001=aaa...;key_002=bbb...
 ```
 
-The verifier automatically selects the matching public key based on the `kid` field in the license key. Old license keys remain valid, while new license keys are signed with the new key.
+The verifier automatically selects the matching public key based on the `kid` field in the license key. Old license keys remain valid during the transition period, while new license keys are signed with the new key. (Note: runtime `LIC_VERIFY_KEYS` applies only to local debug builds and is compiled out in release.)
 
 ---
 
@@ -407,22 +412,35 @@ The verifier automatically selects the matching public key based on the `kid` fi
 | Item | Description |
 |------|------|
 | `license_verify.dll` | Place it in the same directory as the application executable |
-| `LIC_VERIFY_KEYS` | Environment variable that registers the public key (or embed at compile time) |
+| `LIC_EMBED_PUBLIC_KEYS` | **Compile-time**: trusted public keys (the only source in release) |
+| `LIC_EMBED_APP_ID` | **Compile-time**: product identifier, compared against the license `app` field |
+| `LIC_STATE_SEED` | **Compile-time**: rollback-protection state seed (build fails if missing) |
 | `LIC_VERIFY_STATE_DIR` | State directory (optional; default `%PROGRAMDATA%\license_verify\`) |
 | State directory permissions | The application needs read/write permission on this directory |
 | license.key | The license-key file saved after the first successful verification |
 
-### 5.2 Compile-Time Embedded Public Key (Recommended)
+> ⚠️ **The `app` identifier must never change once released** — it is covered by the signature, so
+> changing it invalidates every activation code ever issued for that product. Product renames
+> (localised or brand name) must not touch this string.
 
-To avoid setting environment variables on the client, you can embed the public key at compile time:
+### 5.2 Compile-Time Embedding (Required, Not Optional)
+
+The public key and product identifier **must** be embedded at build time; the client neither needs nor should set anything:
 
 ```bash
-# 编译验证库时设置环境变量
+# Set all three when building the verification library
 set LIC_EMBED_PUBLIC_KEYS=key_001=9a3f...e1b2
+set LIC_EMBED_APP_ID=yreg_warehouse
+set LIC_STATE_SEED=<64-char hex random value>
 cargo build -p lic-ffi --release
 ```
 
-The public key is compiled into the binary, so the client needs no extra configuration.
+Rust crate users should use `LicenseConfig::from_embedded_only()`: it honours only compile-time embedded
+values, **ignores** runtime `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID`, and fails fast when no key is embedded.
+
+**Multi-product onboarding**: use a separate key pair per product (`--kid` plus a dedicated `--dir`) and
+embed only that product's public key. Cross-product isolation then rests on **cryptography** rather than
+string comparison.
 
 ### 5.3 State Directory
 
@@ -445,7 +463,7 @@ The state directory stores two files:
 
 **Troubleshooting**:
 1. Confirm the public key hex on the generator's "Key Management" page
-2. Check that the hex in `LIC_VERIFY_KEYS` or `LIC_EMBED_PUBLIC_KEYS` matches
+2. Check that the hex in compile-time `LIC_EMBED_PUBLIC_KEYS` matches (`LIC_VERIFY_KEYS` applies only to debug builds)
 3. Confirm that the `kid` matches (the `kid` in the license key must match the registered `kid`)
 4. Old v1.1 license keys are no longer valid (the signature scheme was upgraded) and must be reissued
 

@@ -12,22 +12,24 @@
 
 ## 构建
 
-```bash
+```powershell
 # 全部测试
-cargo test -p lic-verify -p lic-e2e-tests -p license-master
+cargo test -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master
 
-# Release 产物（必须设置 LIC_STATE_SEED）
-$env:LIC_STATE_SEED = '<64位hex随机值>'
+# Release 产物（必须编译期内嵌安全边界变量）
+$env:LIC_EMBED_PUBLIC_KEYS = 'key_001=<64位hex公钥>'
+$env:LIC_EMBED_APP_ID      = 'your_app_id'
+$env:LIC_STATE_SEED        = '<64位hex随机值>'
 cargo build --release -p lic-ffi -p license-master -p license-generator
 ```
 
-> `LIC_STATE_SEED` 是状态密钥派生种子，**严禁入库**。正式构建必须设置。
+> `LIC_STATE_SEED`、`LIC_EMBED_PUBLIC_KEYS` 与 `.lickey` 私钥文件**严禁入库**。正式 Release 构建必须设置。
 
 ## 代码规范
 
 - 通过 `cargo clippy -- -D warnings`
 - 通过 `cargo fmt --check`
-- 所有 crate 测试必须通过（当前 48/48）
+- 所有 crate 单元、FFI 与集成测试必须全部通过
 
 ## 提交规范
 

@@ -105,4 +105,16 @@ ICU4X series (icu_collections, icu_locale_core, icu_normalizer, icu_properties, 
 
 ---
 
-*Generated for Hufu (虎符) v1.1.0 — Last updated: 2026*
+## Multi-Language Example Dependencies (`examples/` Only, Not Bundled in Core Library)
+
+The multi-language examples under `examples/` invoke third-party FFI loaders solely through their public APIs and do not vendor their source code:
+
+| Example Directory | Dependency | License | Notes |
+|-------------------|------------|---------|-------|
+| `examples/nodejs` | `koffi` | MPL-2.0 | Node.js FFI loader (installed separately via `npm install`) |
+| `examples/java` | `net.java.dev.jna:jna` | Apache-2.0 / LGPL-2.1+ dual-licensed | Java Native Access (used under the Apache-2.0 option) |
+| `examples/csharp` / `python` / `go` / `delphi` | Standard-library FFI | — | Zero third-party runtime dependencies |
+
+---
+
+*Updated for Hufu (虎符) v1.2.1 — Last updated: 2026*

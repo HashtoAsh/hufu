@@ -17,7 +17,7 @@
 │                        │                │                          │
 │ ① 采集设备信息            │                │ ③ 加载私钥（口令解密）        │
 │    主板 + 磁盘序列号      │                │ ④ 解析机器码 → 签发激活码    │
-│ ② 生成机器码（64 hex）   │── 机器码 ──►   │    issue_license + encode  │
+│ ② 生成紧凑码(board:disk) │── 机器码 ──►   │    issue_license + encode  │
 │    提交给母端             │                │ ⑤ 激活码发回客户端          │
 │                        │◄── 激活码 ──   │                          │
 │ ⑥ VerifyLicense(激活码)  │                │                          │
@@ -171,7 +171,7 @@ After receiving the license key, the client calls the verification library (C AB
 | `VerifyLicenseFile(path)` | read the single-line license key from a file and verify it |
 
 ```c
-int result = VerifyLicense("eyJ2ZXIiOiIxLjEi...", NULL);
+int result = VerifyLicense("eyJ2ZXIiOiIxLjIi...", NULL);
 if (result == 1) { /* activation succeeded, enter full mode */ }
 ```
 
@@ -188,7 +188,13 @@ if (result == 1) { /* activation succeeded, enter full mode */ }
 | `-5` | state file abnormal | check the permissions of the state directory |
 | `-100` | other error | call `GetLastErrorMsg` for details |
 
-> The verification library must be configured with public keys: via the `LIC_VERIFY_KEYS` environment variable (runtime) or compile-time embedded `LIC_EMBED_PUBLIC_KEYS`, in the format `kid=64-char hex`.
+> The verification library's trusted public keys **must be embedded at compile time** via `LIC_EMBED_PUBLIC_KEYS` (format `kid=64-char hex`). The runtime `LIC_VERIFY_KEYS` only applies in debug builds and is compiled out in release; registering keys that way leaves no trust root at all.
+>
+> The product identifier is embedded the same way: `LIC_EMBED_APP_ID=<product id>`. Codes issued for another product are rejected (message `app mismatch`, surfaced as `-100`). The issuing side's `--app` must match it verbatim.
+>
+> ⚠️ **The `app` identifier must never change once released** — it is covered by the signature, so changing it invalidates every activation code ever issued for that product. Product renames must not touch it.
+>
+> **For multi-product setups, use a separate key pair per product** (`--kid` plus a dedicated `--dir`); cross-product isolation then rests on cryptography rather than string comparison.
 
 ---
 
@@ -201,7 +207,7 @@ if (result == 1) { /* activation succeeded, enter full mode */ }
 | License key | single-line URL-safe Base64; decodes to compact JSON (containing `ver/kid/mid/app/iat/exp/nonce/sig`) |
 | Private key file `.lickey` | magic number `LICPRIVKEYv1` + Argon2id salt + AES-GCM nonce + ciphertext |
 
-Signature coverage (since v1.2): the deterministic JSON serialization of all business fields of the License (except `sig`); see [技术文档.md](技术文档.md) §3.3.
+Signature coverage (since v1.2): the deterministic JSON serialization of all business fields of the License (except `sig`); see [technical-design.md](technical-design.md) §3.3.
 
 ---
 
@@ -227,7 +233,7 @@ No. Issuing is fully completed offline and locally.
 ## 9. Deployment and Security Checklist
 
 - [ ] Store the private key file `.lickey` and the passphrase separately, offline
-- [ ] Configure only the public key on the client (environment variable or compile-time embedded); never include the private key
+- [ ] Embed only the public key at compile time on the client (`LIC_EMBED_PUBLIC_KEYS`); never include the private key
 - [ ] Verify the license key only once at client startup; do not call at high frequency
 - [ ] Ensure the state directory (anti-rollback / replay protection) has read/write permissions; a dedicated directory per software is recommended
 - [ ] Make the Master issuing interface reachable only by administrators; passphrase/permission control is recommended
@@ -236,16 +242,16 @@ No. Issuing is fully completed offline and locally.
 
 ## 10. Runnable Example (examples/rust-master)
 
-The repository ships a directly runnable Master example crate: [examples/rust-master](file:///d:/CODE%20PROG/software_code/examples/rust-master).
+The repository ships a directly runnable Master example crate: [examples/rust-master](../../examples/rust-master).
 
-It demonstrates the complete chain (verified working, 2026-08-29):
+It demonstrates the complete chain (verified working):
 
 ```
 [1] 密钥已生成并加密保存: <临时目录>/key_001.lickey
     公钥 hex (配置到客户端): e02d4604...ed8187a
 [2] 收到客户端机器码(紧凑格式): a1b2c3d4...:e7f8a9b0...
 [3] 母端签发成功 (app=software_a, exp=永不过期):
-    激活码: eyJ2ZXIiOiIxLjEi...
+    激活码: eyJ2ZXIiOiIxLjIi...
 [4] 客户端验证通过 ✓ (app=software_a)
 ```
 
@@ -261,7 +267,7 @@ All issuing logic in the example reuses `lic-generator-core` (`issue_license`, e
 
 ## 11. Production Code (apps/master)
 
-**A production-ready Master CLI**: [apps/master](file:///d:/CODE%20PROG/software_code/apps/master) (`license-master`, already added to the workspace).
+**A production-ready Master CLI**: [apps/master](../../apps/master) (`license-master`, already added to the workspace).
 
 ```bash
 # Build

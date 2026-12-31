@@ -1,8 +1,9 @@
 {
   "name": "license-verify-example",
-  "version": "1.1.0",
+  "version": "1.2.1",
   "private": true,
-  "description": "激活码验证 Node.js 示例",
+  "license": "MIT",
+  "description": "激活码验证 Node.js 示例（第三方依赖 koffi 采用 MPL-2.0 许可）",
   "main": "verify_example.js",
   "scripts": {
     "start": "node verify_example.js"

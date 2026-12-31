@@ -72,13 +72,18 @@ cargo tauri build
 
 **Step 1**：将 `license_verify.dll` 复制到应用输出目录。
 
-**Step 2**：设置环境变量注册公钥：
+**Step 2**：编译时内嵌公钥与产品标识：
 
 ```
-set LIC_VERIFY_KEYS=key_001=9a3f...e1b2
+set LIC_EMBED_PUBLIC_KEYS=key_001=9a3f...e1b2
+set LIC_EMBED_APP_ID=yreg_warehouse
 ```
 
 公钥 hex 从生成器获取（见 [1.3](#13-生成密钥对)）。
+
+> ⚠️ **不要在客户端用 `LIC_VERIFY_KEYS` 注册公钥。** 运行时环境变量可被本机任意用户注入，
+> 攻击者用同名 kid 替换公钥即可自签激活码。可信公钥必须编译期内嵌。
+> （`LIC_VERIFY_KEYS` 仅在 debug 构建生效，release 下被编译剔除。）
 
 **Step 3**：调用验证：
 
@@ -249,27 +254,26 @@ go run main.go
 
 ### 3.4 Node.js
 
-**项目文件**：`examples/nodejs/verify_example.js`
+**项目文件**：`examples/nodejs/verify_example.js`（使用 `koffi`，无需本地 C++ 编译工具链）
 
 ```javascript
-const ffi = require('ffi-napi');
+const koffi = require('koffi');
 
-const lib = new ffi.Library('./license_verify', {
-  GenerateMachineCodeEx: ['int', ['char*', 'int']],
-  VerifyLicense: ['int', ['string', 'string']],
-  GetLastErrorMsg: ['int', ['char*', 'int']],
-});
+const lib = koffi.load('./license_verify.dll');
+const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(uint8_t* outBuffer, int bufferSize)');
+const VerifyLicense = lib.func('int VerifyLicense(const char* licenseKey, const char* machineCode)');
+const GetLastErrorMsg = lib.func('int GetLastErrorMsg(uint8_t* outBuffer, int bufferSize)');
 
 function getMachineCode() {
   const buf = Buffer.alloc(256);
   // GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作为母端 license-master issue --mid 参数
-  const len = lib.GenerateMachineCodeEx(buf, 256);
+  const len = GenerateMachineCodeEx(buf, buf.length);
   if (len < 0) throw new Error(getError());
   return buf.toString('utf8', 0, len - 1);
 }
 
 function verify(licenseKey) {
-  return lib.VerifyLicense(licenseKey, null) === 1;
+  return VerifyLicense(licenseKey, null) === 1;
 }
 ```
 
@@ -348,7 +352,7 @@ int main() {
         printf("Machine code: %s\n", mcode);
     }
 
-    const char* license = "eyJ2ZXIiOiIxLjEi..."; // 用户输入
+    const char* license = "eyJ2ZXIiOiIxLjIi..."; // 用户输入
     int result = VerifyLicense(license, NULL);
     if (result != 1) {
         char err[512];
@@ -390,13 +394,13 @@ gcc app.c -L. -llicense_verify -o app
 
 ### 4.3 密钥轮换
 
-支持多密钥共存：生成新密钥对后，将新公钥追加到 `LIC_VERIFY_KEYS`：
+支持多密钥共存：生成新密钥对后，在构建验证库时将新公钥追加到编译期内嵌变量 `LIC_EMBED_PUBLIC_KEYS`（重新编译发布）：
 
-```
-LIC_VERIFY_KEYS=key_001=aaa...;key_002=bbb...
+```text
+LIC_EMBED_PUBLIC_KEYS=key_001=aaa...;key_002=bbb...
 ```
 
-验证器根据激活码中的 `kid` 字段自动选择对应公钥。旧激活码继续有效，新激活码使用新密钥签发。
+验证器根据激活码中的 `kid` 字段自动选择对应公钥。过渡期内旧激活码继续有效，新激活码使用新密钥签发。（注：运行时 `LIC_VERIFY_KEYS` 仅限本地 debug 构建调试使用，release 下不生效。）
 
 ---
 
@@ -407,25 +411,33 @@ LIC_VERIFY_KEYS=key_001=aaa...;key_002=bbb...
 | 项目 | 说明 |
 |------|------|
 | `license_verify.dll` | 放置在应用可执行文件同目录 |
-| `LIC_VERIFY_KEYS` | 环境变量，注册公钥（或编译期内嵌） |
-| `LicenseConfig.app_id` | 产品标识校验（可选），防止其它产品激活码混用 |
+| `LIC_EMBED_PUBLIC_KEYS` | **编译期内嵌**：可信公钥（release 下唯一来源） |
+| `LIC_EMBED_APP_ID` | **编译期内嵌**：产品标识，比对激活码的 `app` 字段 |
+| `LIC_STATE_SEED` | **编译期内嵌**：防回滚状态种子（缺失则编译失败） |
 | `LIC_VERIFY_STATE_DIR` | 状态目录（可选，默认 `%PROGRAMDATA%\license_verify\`） |
 | 状态目录权限 | 应用需对该目录有读写权限 |
 | license.key | 首次验证成功后保存的激活码文件 |
 
-### 5.2 编译期内嵌公钥（推荐）
+> ⚠️ **`app` 标识一经发布永久不得更改**——它被签名覆盖，改动会作废该产品所有已签发的激活码。
+> 产品改名（中文名/英文名/品牌）时不要动这个字符串。
 
-避免在客户端设置环境变量，可在编译时内嵌公钥：
+### 5.2 编译期内嵌（必需，非可选）
+
+公钥与产品标识**必须**在编译时内嵌，客户端无需也不应再配置：
 
 ```bash
-# 编译验证库时设置环境变量
+# 编译验证库时设置（三者都要）
 set LIC_EMBED_PUBLIC_KEYS=key_001=9a3f...e1b2
+set LIC_EMBED_APP_ID=yreg_warehouse
+set LIC_STATE_SEED=<64位hex随机值>
 cargo build -p lic-ffi --release
 ```
 
-公钥被编译进二进制，客户端无需额外配置。
+Rust crate 用户使用 `LicenseConfig::from_embedded_only()`——它只认编译期内嵌值，
+**忽略**运行时 `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID`，无内嵌公钥时明确报错。
 
-Rust crate 用户推荐使用 `LicenseConfig::from_embedded_only()` 一行构造，空键直接报错。
+**多产品接入**：每个产品用独立密钥对（`--kid` + 独立 `--dir`），只内嵌自己那一把公钥。
+这样跨产品隔离是**密码学**层面的，不依赖字符串比对。
 
 ### 5.3 状态目录
 
@@ -448,7 +460,7 @@ Rust crate 用户推荐使用 `LicenseConfig::from_embedded_only()` 一行构造
 
 **排查**：
 1. 在生成器「密钥管理」页确认公钥 hex
-2. 检查 `LIC_VERIFY_KEYS` 或 `LIC_EMBED_PUBLIC_KEYS` 中的 hex 是否一致
+2. 检查编译期 `LIC_EMBED_PUBLIC_KEYS` 中的 hex 是否一致（`LIC_VERIFY_KEYS` 仅在 debug 构建生效）
 3. 确认 `kid` 一致（激活码中的 `kid` 必须与注册的 `kid` 匹配）
 4. 旧版 v1.1 激活码不再有效（签名方案升级），需重新签发
 

@@ -30,7 +30,6 @@ User client (collects machine code locally)        Master license-master.exe
 ### 2.1 Building
 
 ```bash
-cd "D:\CODE PROG\software_code"
 cargo build -p license-master --release
 ```
 
@@ -65,7 +64,7 @@ Back up the private-key file and the passphrase offline immediately.
 ```
 
 - `kid`: the key id (multiple keys can be rotated, e.g. `key_002`)
-- The public key hex must be configured into the verification library on every client (environment variable `LIC_VERIFY_KEYS` or embedded at compile time)
+- The public key hex must be embedded into the client verification library at compile time via `LIC_EMBED_PUBLIC_KEYS` (runtime `LIC_VERIFY_KEYS` applies only to debug builds)
 - **The private-key file plus the passphrase must be backed up offline — once they are lost, no more keys can be issued**
 
 ### Step 2: Issue a License Key
@@ -151,11 +150,11 @@ Prints all issuance records: time, kid, app, expiration time, machine-code hash,
 ## 6. Key Rotation
 
 1. Generate a new key: `init --kid key_002`
-2. Append the new public key to the client-side `LIC_VERIFY_KEYS` (multiple kids can coexist):
+2. Append the new public key to the client build's compile-time `LIC_EMBED_PUBLIC_KEYS` and rebuild/distribute the verification library (multiple kids can coexist):
+   ```text
+   LIC_EMBED_PUBLIC_KEYS=key_001=public-key-hex-1;key_002=public-key-hex-2
    ```
-   LIC_VERIFY_KEYS=key_001=public-key-hex-1;key_002=public-key-hex-2
-   ```
-3. After the transition period, remove the old public key from the clients to retire the old key (old license keys then become invalid)
+3. After the transition period, remove the old public key from `LIC_EMBED_PUBLIC_KEYS` in a new build to retire the old key (old license keys then become invalid)
 
 ---
 

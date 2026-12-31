@@ -70,15 +70,37 @@ All verification functions follow a unified return code:
 
 ### 1.3 Environment Variable Configuration
 
-The verification library is configured through environment variables for the public key registry and the state directory, so it can be deployed without code changes.
+**Security boundaries (trusted public keys, product identifier) are always embedded at compile time.
+Runtime environment variables never take part in trust decisions.**
 
-| Environment variable | Purpose | Format | Example |
-|----------|------|------|------|
-| `LIC_VERIFY_KEYS` | Register public keys (at runtime) | `kid=hex64;kid2=hex64` | `key_001=9a3f...e1b2` |
-| `LIC_EMBED_PUBLIC_KEYS` | Register public keys (embedded at compile time) | Same as above | Set at build time via `env!` |
-| `LIC_VERIFY_STATE_DIR` | State file directory | Absolute path | `C:\ProgramData\myapp\lic` |
+| Variable | Category | Purpose | Format | Example |
+|----------|------|------|------|------|
+| `LIC_EMBED_PUBLIC_KEYS` | **Security (compile time)** | Trusted public keys; the only source in release | `kid=hex64;kid2=hex64` | Set at build time |
+| `LIC_EMBED_APP_ID` | **Security (compile time)** | Expected product id, compared against payload `app` | String | `yreg_warehouse` |
+| `LIC_STATE_SEED` | **Security (compile time)** | Seed for the rollback-protection state key | 64-char hex | See build notes |
+| `LIC_VERIFY_STATE_DIR` | Operational (runtime) | State file directory | Absolute path | `C:\ProgramData\myapp\lic` |
+| `LIC_VERIFY_IAT_SKEW_SECS` | Operational (runtime) | Issued-at skew tolerance (seconds) | Seconds | `600` |
+| `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` | Operational (runtime) | Rollback tolerance (seconds) | Seconds | `604800` (7 days) |
+| `LIC_VERIFY_KEYS` | **debug only** | Runtime public keys | Same as above | Honoured only in dev builds |
+| `LIC_VERIFY_APP_ID` | **debug only** | Runtime product id | String | Honoured only in dev builds |
 
-**Public key priority**: `LIC_VERIFY_KEYS` (runtime) > `LIC_EMBED_PUBLIC_KEYS` (compile time).
+> **Why public keys must not come from runtime environment variables**: any local user can set
+> environment variables. If the key source were runtime-readable, an attacker could inject their own
+> key under the **same kid**, self-sign a license and pass every check — making the compile-time
+> embedded trust root worthless. This bypass was reproduced in practice and has been closed
+> (a DLL with the vendor key embedded accepted an attacker-signed license after one env var was set).
+>
+> `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID` are therefore **compiled out in release builds**.
+
+**Product identifier (`LIC_EMBED_APP_ID`)**: when embedded, the payload's `app` field is compared
+after signature verification; a mismatch returns `app mismatch` and activation is rejected.
+Unset means no check. The check deliberately runs *after* signature verification to avoid leaking
+the expected value before verification.
+
+> ⚠️ **The `app` identifier must never change once released.**
+> It is covered by the signature, so changing it invalidates **every activation code ever issued**
+> for that product. It is an opaque identifier **decoupled** from the product's display name:
+> renaming the product (localised or brand name) must **not** change this string.
 
 > **In-process caching** (2026-09-01, fixing review items SMELL-01/02): the verification library caches the verifier (including the public key registry and the state directory) as a process-level singleton;
 > environment variables are read once at the **first in-process call** and then reused; multi-threaded calls within the same process are serialized by a Mutex.
@@ -260,11 +282,11 @@ int GetLastErrorMsg(char* outBuffer, int bufferSize);
 ┌───────────────────────────────────────────────────────────────────────┐
 │   First run (not activated)                                           │
 │                                                                       │
-│   GenerateMachineCode(buf, 256)                                       │
+│   GenerateMachineCodeEx(buf, 256)                                     │
 │      ↓                                                                │
-│   Show machine code → user submits to the admin                       │
+│   Show compact machine code → user submits to the admin               │
 │      ↓                                                                │
-│   Admin issues a license key with the generator; the user gets it     │
+│   Admin issues a license key with Generator/Master; user receives it  │
 │      ↓                                                                │
 │   VerifyLicense(licenseKey, NULL)                                     │
 │      ↓                                                                │
@@ -463,12 +485,29 @@ registry.add_bytes("key_001", &[u8; 32])?;     // 32-byte raw public key
 registry.get("key_001");                        // → Option<&PublicKey>
 ```
 
-**Verifier**
+**Configuration & Verifier**
 
 ```rust
+pub struct LicenseConfig {
+    pub public_keys: HashMap<String, String>,
+    pub state_dir: PathBuf,
+    pub iat_skew_secs: u64,
+    pub rollback_tolerance_secs: u64,
+    pub app_id: Option<String>,
+}
+
+impl LicenseConfig {
+    /// Recommended production entry: honours only compile-time LIC_EMBED_PUBLIC_KEYS / LIC_EMBED_APP_ID
+    pub fn from_embedded_only() -> Result<Self, ConfigError>;
+    /// Dev convenience entry: identical to from_embedded_only in release; honours runtime overrides in debug only
+    pub fn from_env() -> Result<Self, ConfigError>;
+    pub fn validate(&self) -> Result<(), ConfigError>;
+}
+
 pub struct Verifier { /* ... */ }
 
 impl Verifier {
+    pub fn from_config(config: LicenseConfig) -> Result<Self, VerifyError>;
     pub fn new(state_dir: impl AsRef<Path>, keys: PublicKeyRegistry)
         -> Result<Self, VerifyError>;
     pub fn with_threshold(self, threshold: f64) -> Self;
@@ -481,7 +520,7 @@ impl Verifier {
 }
 ```
 
-When `machine_code` is `None`, the library automatically collects the current machine's hardware code internally.
+When `machine_code` is `None`, the library automatically collects the current machine's hardware code internally. `lic-verify` also re-exports `SignedLicense`.
 
 **Error types**
 
@@ -490,15 +529,17 @@ pub enum VerifyError {
     BadLicense(String),      // decode failure / unsupported payload version
     UnknownKid,              // unknown key identifier
     BadSignature,            // invalid signature
+    WrongApp(String),        // product app_id mismatch (checked after signature verification)
     NotYetValid,             // not yet valid
     Expired,                 // expired
     ReplayDetected,          // replay (returned only by activate)
     MachineMismatch,         // machine mismatch
     BadHardwareCode,         // malformed hardware code
     CollectFailed(String),   // hardware collection failed
-    StateCorrupt(String),    // state file corrupted
+    StateCorrupt(String),    // state file corrupted or counter rolled back
     ClockRolledBack,         // system clock rolled back
     Io(String),              // IO error
+    Config(String),          // invalid configuration (e.g., no public keys configured)
 }
 ```
 
@@ -521,6 +562,7 @@ pub fn generate_keypair(kid: impl Into<String>) -> GeneratedKey;
 **Private key file storage**
 
 ```rust
+pub fn validate_kid(kid: &str) -> Result<(), KeyStoreError>;
 pub fn save_keyfile(kid: &str, secret: &SecretKey, password: &[u8])
     -> Result<Vec<u8>, KeyStoreError>;
 pub fn load_keyfile(blob: &[u8], password: &[u8])
@@ -592,10 +634,10 @@ Binary layout of the private key file (`.lickey`):
 
 ```
 Offset  Length    Content
-0       14        Magic "LICPRIVKEYv1"
-14      16        Argon2id salt
-30      12        AES-GCM nonce
-42      variable  ciphertext + GCM tag
+0       12        Magic "LICPRIVKEYv1"
+12      16        Argon2id salt
+28      12        AES-GCM nonce
+40      variable  ciphertext + 16B GCM tag
 ```
 
 Ciphertext content: `[1B kid length][kid bytes][32B Ed25519 secret key]`

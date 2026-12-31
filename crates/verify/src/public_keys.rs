@@ -19,8 +19,7 @@ impl PublicKeyRegistry {
     pub fn from_config(config: &LicenseConfig) -> Result<Self, ConfigError> {
         let mut reg = Self::new();
         for (kid, hex) in &config.public_keys {
-            let bytes = hex::decode(hex)
-                .map_err(|_| ConfigError::InvalidKeyFormat(kid.clone()))?;
+            let bytes = hex::decode(hex).map_err(|_| ConfigError::InvalidKeyFormat(kid.clone()))?;
             if bytes.len() != 32 {
                 return Err(ConfigError::InvalidKeyLength(kid.clone(), bytes.len()));
             }

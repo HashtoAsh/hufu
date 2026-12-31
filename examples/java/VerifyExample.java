@@ -1,15 +1,15 @@
 import com.sun.jna.Library;
 import com.sun.jna.Native;
-import com.sun.jna.Pointer;
-import com.sun.jna.ptr.IntByReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
 
 /**
  * 激活码验证示例 (Java)
  *
- * 依赖 JNA: org/net/java/dev/jna/jna
- * 运行前请将 license_verify.dll 放到工作目录或 java.library.path。
+ * 第三方依赖说明：JNA (net.java.dev.jna:jna) 采用 Apache-2.0 / LGPL-2.1+ 双许可，
+ * 本示例选择 Apache-2.0 许可条款调用其公开接口。
+ * 运行前请将 license_verify.dll (Windows) / liblicense_verify.so (Linux) / liblicense_verify.dylib (macOS)
+ * 放到工作目录或 java.library.path。
  */
 public class VerifyExample {
 
@@ -18,6 +18,8 @@ public class VerifyExample {
         // 注：GenerateMachineCode 的 64 位全码仅用于展示/核对，不适合直接提交签发。
         int GenerateMachineCodeEx(byte[] outBuffer, int bufferSize);
         int VerifyLicense(String licenseKey, String machineCode);
+        int ActivateLicense(String licenseKey, String machineCode);
+        int VerifyLicenseFile(String filePath);
         int GetLastErrorMsg(byte[] outBuffer, int bufferSize);
     }
 
@@ -30,27 +32,36 @@ public class VerifyExample {
     public static void main(String[] args) {
         LicenseVerify lib = Native.load("license_verify", LicenseVerify.class);
 
-        System.out.println("=== 激活码验证示例 (Java) ===");
-
         byte[] buf = new byte[256];
         int n = lib.GenerateMachineCodeEx(buf, buf.length);
         if (n < 0) {
             byte[] err = new byte[512];
             lib.GetLastErrorMsg(err, err.length);
-            System.out.println("生成机器码失败: " + readCString(err));
-            return;
+            System.err.println("生成机器码失败: " + readCString(err));
+            System.exit(1);
         }
         String code = readCString(buf);
+
+        if (args.length > 0 && "--machine-code".equals(args[0])) {
+            System.out.println(code);
+            return;
+        }
+
+        System.out.println("=== 激活码验证示例 (Java) ===");
         System.out.println("本机机器码: " + code);
         System.out.println("请将机器码提交给管理员获取激活码（紧凑格式，可直接作为母端 license-master issue --mid 参数）。");
 
-        Scanner sc = new Scanner(System.in, "UTF-8");
-        System.out.print("请输入激活码（回车跳过）: ");
-        String key = sc.nextLine().trim();
-        if (key.isEmpty()) return;
+        String key;
+        if (args.length > 0) {
+            key = args[0].trim();
+        } else {
+            Scanner sc = new Scanner(System.in, "UTF-8");
+            System.out.print("请输入激活码（回车跳过）: ");
+            key = sc.hasNextLine() ? sc.nextLine().trim() : "";
+            if (key.isEmpty()) return;
+        }
 
         int result = lib.VerifyLicense(key, null);
-        String[] texts = {"", "通过", "未激活"};
         String text;
         switch (result) {
             case 1: text = "通过"; break;
@@ -67,6 +78,7 @@ public class VerifyExample {
             byte[] err = new byte[512];
             lib.GetLastErrorMsg(err, err.length);
             System.out.println("错误详情: " + readCString(err));
+            System.exit(2);
         }
     }
 }

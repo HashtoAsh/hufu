@@ -33,16 +33,34 @@
 需要 Rust 工具链（stable，MSVC 目标）：
 
 ```bash
-# 全部测试
-cargo test -p lic-verify -p lic-e2e-tests -p license-master
+# 全部单元、FFI 与端到端测试
+cargo test -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master
 
 # Release 产物
 cargo build --release -p lic-ffi -p license-master -p license-generator
 ```
 
-> **注意（2026-09-01 起）**：release 构建**必须**设置 `LIC_STATE_SEED`（64 位 hex 随机值，状态密钥派生种子）——
-> 缺失时编译期断言将直接失败（不再回退公开默认值，见 `crates/verify/src/state_key.rs`）。种子一旦确定需保持稳定，
-> 且不得入库（示例：PowerShell 中 `$env:LIC_STATE_SEED=<64 位 hex>` 后再执行 `cargo build --release`）。
+> **发布构建必读（安全边界一律编译期内嵌）**：release 构建**必须**设置以下三个变量，
+> 运行时环境变量绝不参与信任判定：
+>
+> | 变量 | 用途 | 缺失后果 |
+> |---|---|---|
+> | `LIC_EMBED_PUBLIC_KEYS` | 可信公钥（`kid=hex64`），release 下**唯一**来源 | 配置构造报错，激活不可用 |
+> | `LIC_EMBED_APP_ID` | 产品标识，比对激活码 `app` 字段 | 不校验，跨产品不设防 |
+> | `LIC_STATE_SEED` | 状态密钥派生种子（64 位 hex） | **编译期断言失败** |
+>
+> ```powershell
+> $env:LIC_EMBED_PUBLIC_KEYS = 'key_001=<64位hex>'
+> $env:LIC_EMBED_APP_ID       = 'yreg_warehouse'
+> $env:LIC_STATE_SEED         = '<64位hex随机值>'
+> cargo build --release -p lic-ffi -p license-master -p license-generator
+> ```
+>
+> **为什么公钥不能走运行时环境变量**：本机任意用户都能设置环境变量。若公钥可运行时读取，
+> 攻击者用同名 kid 注入自己的公钥即可自签激活码——内嵌信任根会被完全架空（已实测复现并封堵）。
+> 因此 `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID` **仅在 debug 构建生效**。
+>
+> `LIC_STATE_SEED` 一旦确定需保持稳定，且三个变量均**不得入库**。
 >
 > 仓库不再内置 crates 源镜像配置；网络受限的贡献者可自行在用户级 `~/.cargo/config.toml` 配置镜像（如 rsproxy.cn）。
 
@@ -55,6 +73,20 @@ cargo build --release -p lic-ffi -p license-master -p license-generator
 | [docs/母端调用规范.md](docs/母端调用规范.md) | 母端程序集成规范 |
 | [docs/api.md](docs/api.md) | C ABI + Rust API 参考 |
 | [docs/integration.md](docs/integration.md) | 分语言接入指南 |
+| [docs/wiki.md](docs/wiki.md) | 启动验证与多语言接入 Wiki |
+| [docs/需求.md](docs/需求.md) | 需求与验收标准 |
+| [docs/技术文档.md](docs/技术文档.md) | 架构与密码学技术设计 |
+| [docs/安全审计清单.md](docs/安全审计清单.md) | 安全审计清单 |
+| [docs/changelog.md](docs/changelog.md) | 版本更新日志 |
+| [docs/contributing.md](docs/contributing.md) | 贡献指南 |
+| [docs/security.md](docs/security.md) | 安全漏洞披露策略 |
+| [docs/third-party-licenses.md](docs/third-party-licenses.md) | 第三方开源许可声明 |
+
+## 跨平台支持
+
+- **Windows**：WMI（`Win32_BaseBoard` / `Win32_ComputerSystemProduct` + `Win32_DiskDrive` 固定物理盘优先），完整支持
+- **Linux**：DMI `/sys/class/dmi/id` / `dmidecode` / `/etc/machine-id` + `/sys/block` / `lsblk`，零外部依赖，fail-closed
+- **macOS**：IOKit `ioreg`（`IOPlatformExpertDevice` + `IOBlockStorageDevice`）/ `system_profiler`，零外部依赖，fail-closed
 
 ## 安全说明
 

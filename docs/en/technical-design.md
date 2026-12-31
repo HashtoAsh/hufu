@@ -51,51 +51,20 @@
 
 ```
 hufu/
-├── Cargo.toml                    # workspace
+├── Cargo.toml                    # workspace (v1.2.x)
 ├── crates/
-│   ├── crypto/                   # crypto primitive wrappers
-│   │   ├── src/lib.rs
-│   │   ├── src/ed25519.rs        # signing / signature verification
-│   │   ├── src/aes_gcm.rs        # symmetric encryption
-│   │   └── src/argon2.rs         # password-based key derivation
-│   ├── hwinfo/                   # hardware-code collection
-│   │   ├── src/lib.rs
-│   │   ├── src/windows.rs        # WMI
-│   │   ├── src/linux.rs          # dmidecode + /sys
-│   │   └── src/macos.rs          # IOKit
-│   ├── license/                  # license-code codec
-│   │   ├── src/lib.rs
-│   │   ├── src/payload.rs        # payload structure
-│   │   └── src/codec.rs          # JSON + Base64
-│   ├── verify/                   # verification engine (core library)
-│   │   ├── src/lib.rs
-│   │   ├── src/hardware.rs       # weighted fuzzy matching
-│   │   ├── src/state.rs          # rollback-protection counter
-│   │   ├── src/replay.rs         # nonce pool
-│   │   └── src/error.rs          # thread-local error buffer
-│   ├── ffi/                      # C ABI exports
-│   │   ├── src/lib.rs            # extern "C" functions
-│   │   └── include/
-│   │       └── license_verify.h  # C header
-│   └── generator-core/           # generator backend logic (reused by Tauri)
-│       └── src/lib.rs
+│   ├── crypto/                   # crypto primitives (Ed25519 / AES-256-GCM / Argon2id)
+│   ├── hwinfo/                   # hardware collection & fuzzy matching (Windows WMI / Linux DMI+sysfs / macOS IOKit)
+│   ├── license/                  # license payload & codec (v1.2 deterministic JSON + Base64URL)
+│   ├── verify/                   # verification engine (signature / app_id / anti-rollback / replay / config)
+│   ├── ffi/                      # C ABI exports & header (include/license_verify.h)
+│   ├── generator-core/           # shared issuer core (encrypted key storage & signing)
+│   └── e2e-tests/                # end-to-end integration & deterministic fuzz tests
 ├── apps/
-│   └── generator/                # Tauri desktop app
-│       ├── src-tauri/
-│       ├── src/                  # frontend (Vue/Svelte/React)
-│       └── package.json
-├── examples/
-│   ├── csharp/
-│   ├── python/
-│   ├── go/
-│   ├── nodejs/
-│   ├── java/
-│   └── delphi/
-├── docs/
-│   ├── api.md
-│   └── integration.md
-└── tests/
-    └── integration/
+│   ├── generator/                # Tauri 2.x desktop generator (src-tauri + dist/ Fluent UI)
+│   └── master/                   # centralized Master issuing CLI (license-master)
+├── examples/                     # multi-language examples (csharp / python / go / nodejs / java / delphi / rust-master)
+└── docs/                         # bilingual docs (Chinese root + docs/en/ English mirrors)
 ```
 
 ---
@@ -114,11 +83,11 @@ hufu/
 ### 3.2 Private-Key File Format
 
 ```
-[ 16B  magic      "LICPRIVKEYv1"               ]
-[ 16B  salt       (Argon2id salt)              ]
-[ 12B  nonce      (AES-GCM IV)                 ]
-[ 32B  ciphertext (encrypted 32B private key)  ]
-[ 16B  tag        (AES-GCM authentication tag) ]
+[ 12B      magic      "LICPRIVKEYv1"                                   ]
+[ 16B      salt       (Argon2id salt)                                  ]
+[ 12B      nonce      (AES-GCM IV)                                     ]
+[ variable ciphertext (encrypted [1B kid_len][kid][32B private key])   ]
+[ 16B      tag        (AES-GCM authentication tag appended at tail)    ]
 ```
 
 - The passphrase is derived into a 32-byte key with **Argon2id** (m = 64 MiB, t = 3, p = 4; OWASP 2024 recommendation)
@@ -198,13 +167,13 @@ hufu/
 
 | Platform | Motherboard dimension | Disk serial number |
 |----------|-----------------------|--------------------|
-| Windows | WMI `Win32_BaseBoard.SerialNumber`; **when missing or an OEM placeholder (e.g., "To Be Filled By O.E.M."), falls back to `Win32_ComputerSystemProduct.UUID`** | WMI `Win32_DiskDrive.SerialNumber` |
-| Linux | `dmidecode -t baseboard` (planned) | `lsblk -o SERIAL` / `/sys/block/*/device/serial` (planned) |
-| macOS | `ioreg` IOPlatformUUID (planned) | `diskutil info` (planned) |
+| Windows | WMI `Win32_BaseBoard.SerialNumber`; **when missing or an OEM placeholder (e.g., `"To Be Filled By O.E.M."`, `"Default string"`), falls back to `Win32_ComputerSystemProduct.UUID`** | WMI `Win32_DiskDrive` (sorted deterministically by `DeviceID`, preferring non-USB fixed drives) |
+| Linux | `/sys/class/dmi/id/board_serial` → `product_uuid` → `dmidecode` → `/etc/machine-id` | `/sys/block/*/device/serial` (skipping virtual & `removable=1` devices) → `lsblk -dn -o TYPE,RM,SERIAL` |
+| macOS | IOKit `ioreg` `IOPlatformExpertDevice` (`IOPlatformSerialNumber` → `IOPlatformUUID`) | `ioreg` `AppleNVMeSMARTUserClient` / `IOBlockStorageDevice` → `system_profiler` |
 
 > Design rationale: the motherboard is physically bound to the CPU (replacing the motherboard means replacing the CPU), so it serves as the primary dimension; the disk can be upgraded independently and serves as the secondary dimension; the network adapter is meaningless in an offline-verification scenario and is therefore not collected.
 >
-> **fail-closed (2026-09-01 update; fixes review finding SEC-01)**: while collection on non-Windows platforms is not yet implemented, the collection functions **return an error (activation is refused)**, rather than returning all-empty values that would let any license key pass.
+> **fail-closed**: Windows, Linux, and macOS collectors all run with zero external dependencies; whenever a valid board/system identity cannot be obtained (or on an unsupported OS), collection **returns an error (activation refused)** rather than letting empty values pass.
 
 ### 4.2 Hardware-Code Normalization
 
@@ -246,17 +215,18 @@ Matching rules (fail-closed, 2026-09-01 update):
 
 ## 5. Anti-Tamper Design
 
-### 5.1 Rollback-Protection Counter
+### 5.1 Rollback-Protection Counter & Timestamp High-Water Mark
 
-- The verification library maintains `state.bin` in a system-writable directory (fully encrypted with AES-256-GCM; the key is derived from the "build seed + device identity", see `crates/verify/src/state_key.rs`):
+- The verification library maintains `state.bin` in a system-writable directory (fully encrypted with AES-256-GCM; the key is derived from "build seed + device identity", cached via `OnceLock`, and persisted atomically via temp-file rename; see `crates/verify/src/state_key.rs`):
   ```
   [ 8B magic "LICSTV01" ]
   [ 8B monotonic_counter ]   <- incremented by 1 on each successful verification
-  [ 8B last_verified_time ]
-  (the 24 plaintext bytes above are encrypted as a whole and written to disk)
+  [ 8B last_verified_time ]  <- monotonic high-water mark max(last_verified, now)
+  (the 24 plaintext bytes above are encrypted as a whole and atomically persisted)
   ```
-- On verification: if current time < `last_verified_time` and the difference is > 7 days → the system clock is judged to have been rolled back, and verification is refused (return -5, state anomaly)
-- The counter is strictly monotonic; rolling `state.bin` back to an old version is rejected because the counter would decrease
+- On verification:
+  1. `last_verified_time` maintains a monotonic high-water mark (`max(last_verified, now)`). If `last_verified_time > now + tolerance (default 7 days)` → the system clock is judged to have been rolled back (blocking stepwise clock-rollback attacks as well), returning `-5` (`STATE_ERROR`);
+  2. Both verification and state advancement compare against the on-disk `monotonic_counter`; replacing `state.bin` with an older snapshot whose counter is smaller than already observed is immediately rejected with `-5` (`STATE_ERROR`).
 
 ### 5.2 Reverse-Engineering Protection
 
@@ -324,10 +294,11 @@ int GetLastErrorMsg(char* outBuffer, int bufferSize);
 - The caller is responsible for allocating the buffer; ≥ 128 bytes is recommended for `GenerateMachineCode`
 - The return value is the actual length written (including `\0`); if the buffer is too small, return -1 and report the required length through `GetLastErrorMsg`
 
-### 6.3 Thread Safety
+### 6.3 Thread Safety and Unwind Boundary
 
-- `GenerateMachineCode` / `VerifyLicense` / `ActivateLicense` / `VerifyLicenseFile`: thread-safe (each call constructs an independent verifier; there is no shared mutable in-process state; error messages are stored in thread-local storage)
-- The state files (`state.bin` / `nonce_pool.bin`) are process-shared resources; when multiple processes verify concurrently, the caller should serialize access (the current implementation has no file locking)
+- All `extern "C"` exports are wrapped in `catch_unwind` to prevent unwinding across the C ABI boundary; error descriptions live in thread-local storage (TLS).
+- Hardware collection executes **before** acquiring the process-level `VERIFIER` mutex; the `VERIFIER` mutex strictly serializes `state.bin` and `nonce_pool.bin` validation and persistence, preventing double initialization, replay-pool races, and lost counter updates under multi-threaded callers.
+- The state files (`state.bin` / `nonce_pool.bin`) are process-shared resources; each product should use a dedicated state directory, or serialize concurrent multi-process verification.
 
 ---
 
@@ -400,17 +371,17 @@ func Verify(licenseKey string) bool {
 ### 8.1 Building the Verification Library
 
 ```bash
-# Windows
-cargo build --release -p ffi
-# 产出: target/release/license_verify.dll
+# Set compile-time security boundary variables before release builds:
+# LIC_EMBED_PUBLIC_KEYS / LIC_EMBED_APP_ID / LIC_STATE_SEED
 
-# Linux
-cargo build --release -p ffi
-# 产出: target/release/liblicense_verify.so
+# Windows -> target/release/license_verify.dll
+cargo build --release -p lic-ffi
 
-# macOS
-cargo build --release -p ffi
-# 产出: target/release/liblicense_verify.dylib
+# Linux   -> target/release/liblicense_verify.so
+cargo build --release -p lic-ffi
+
+# macOS   -> target/release/liblicense_verify.dylib
+cargo build --release -p lic-ffi
 ```
 
 ### 8.2 Building the Generator
@@ -419,7 +390,7 @@ cargo build --release -p ffi
 cd apps/generator
 npm install
 npm run tauri build
-# 产出:
+# Output:
 #   Windows: .msi / .exe (NSIS)
 #   Linux:   .deb / .AppImage
 #   macOS:   .dmg
@@ -431,8 +402,8 @@ Use the `cross` tool to cross-compile Windows/macOS targets on Linux, avoiding t
 
 ```bash
 cargo install cross
-cross build --release --target x86_64-pc-windows-gnu -p ffi
-cross build --release --target x86_64-apple-darwin -p ffi
+cross build --release --target x86_64-pc-windows-gnu -p lic-ffi
+cross build --release --target x86_64-apple-darwin -p lic-ffi
 ```
 
 ---
@@ -455,20 +426,75 @@ cross build --release --target x86_64-apple-darwin -p ffi
 
 ---
 
-## 10. Testing Strategy
+## 10. Configuration Management
+
+### 10.1 Configuration Module
+
+The verification library provides a centralized configuration module (`crates/verify/src/config.rs`) offering:
+
+- **Type safety**: strongly typed `LicenseConfig` struct checked at compile time
+- **Compile-time security boundary**: `LicenseConfig::from_embedded_only()` honours only embedded public keys and product IDs
+- **Debug convenience**: `LicenseConfig::from_env()` is identical to `from_embedded_only()` in release builds and additionally honours runtime overrides in debug builds
+- **Validation**: `validate()` verifies 64-hex key format and state directory accessibility up front
+
+### 10.2 Configuration Fields
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `public_keys` | `HashMap<String, String>` | empty | Public key registry: `kid -> hex64` |
+| `state_dir` | `PathBuf` | platform default | State file directory |
+| `iat_skew_secs` | `u64` | `300` | Issued-at skew tolerance (seconds, capped at 30 days) |
+| `rollback_tolerance_secs` | `u64` | `7 days` | Clock-rollback tolerance (seconds, capped at 30 days) |
+| `app_id` | `Option<String>` | `None` | Expected product identifier (`None` skips `app` check) |
+
+### 10.3 Environment Variables
+
+| Variable | Category | Purpose | Format |
+|----------|----------|---------|--------|
+| `LIC_EMBED_PUBLIC_KEYS` | **Security boundary (compile-time)** | Trusted public keys; sole source in release | `kid=hex64;kid2=hex64` |
+| `LIC_EMBED_APP_ID` | **Security boundary (compile-time)** | Expected product identifier compared against payload `app` | String |
+| `LIC_STATE_SEED` | **Security boundary (compile-time)** | State-key derivation seed | 64-char hex |
+| `LIC_VERIFY_STATE_DIR` | Operational (runtime) | State file directory | Absolute path |
+| `LIC_VERIFY_IAT_SKEW_SECS` | Operational (runtime) | Issued-at skew tolerance | Seconds |
+| `LIC_VERIFY_ROLLBACK_TOLERANCE_SECS` | Operational (runtime) | Clock-rollback tolerance | Seconds |
+| `LIC_VERIFY_KEYS` / `LIC_VERIFY_APP_ID` | **Debug only** | Runtime overrides for development/testing (compiled out in release) | Same as above |
+
+### 10.4 Configuration Precedence
+
+**Principle: security boundaries are always embedded at compile time; runtime environment variables never participate in trust decisions.**
+
+Security boundaries (public keys, product ID):
+
+| Setting | release | debug |
+|---|---|---|
+| Public keys | **Only** `LIC_EMBED_PUBLIC_KEYS` | Embedded value, overridable via runtime `LIC_VERIFY_KEYS` |
+| Product ID | **Only** `LIC_EMBED_APP_ID` | Embedded value, overridable via runtime `LIC_VERIFY_APP_ID` |
+
+Operational settings (state directory, clock tolerances): runtime environment variable > default (clock tolerances capped at 30 days).
+
+### 10.5 Concurrency Safety
+
+The verifier is cached as a process-level singleton guarded by a `Mutex`:
+
+- Expensive hardware-code collection runs **outside** the `with_verifier()` lock
+- State-file checks and updates execute atomically under the `Mutex`, preventing double initialization or replay-pool races
+
+---
+
+## 11. Testing Strategy
 
 | Layer | Tooling | Coverage target |
 |-------|---------|-----------------|
 | Unit tests | `cargo test` | function-level coverage ≥ 80% per crate |
-| Integration tests | `tests/integration` | all AC1–AC9 scenarios |
-| Fuzzing | `cargo fuzz` | license-key parsing, C ABI argument boundary cases |
-| Interop tests | language examples | C#/Python/Go/Node/Java/Delphi all pass |
+| Integration tests | `crates/e2e-tests` / `apps/master/tests` | all AC1–AC9 scenarios + FFI concurrent activation race tests |
+| Fuzzing | `lic-e2e-tests` deterministic fuzz | license decoding, hardware-code parsing, full verification panic-freedom |
+| Interop tests | language examples | C#/Python/Go/Node/Java/Delphi/Rust all pass |
 | Performance benchmarks | `criterion` | single verification < 10 ms (including hardware-code collection) |
-| Security audit | self-audit checklist | against OWASP Top 10 / CVE database |
+| Security audit | self-audit checklist + `cargo deny` | against OWASP Top 10 / license & advisory databases |
 
 ---
 
-## 11. Key-Rotation Procedure
+## 12. Key-Rotation Procedure
 
 1. The administrator generates a new key pair in the generator, with `kid` incremented (e.g., `key_002`)
 2. The new public key is appended to the verification library's built-in public-key list, and the library is recompiled and released

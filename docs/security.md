@@ -6,7 +6,8 @@
 
 | 版本 | 支持状态 |
 |------|---------|
-| 1.1.x  | ✅ |
+| 1.2.x  | ✅ |
+| 1.1.x  | ⚠️ 仅接收高危安全修复（建议升级至 1.2.x） |
 | 1.0.x  | ⚠️ 安全修复仅 backport 至 2026 年底 |
 | < 1.0  | ❌ |
 
@@ -17,7 +18,7 @@
 如发现安全漏洞，请通过以下方式私密报告：
 
 1. **GitHub Security Advisories**（推荐）：前往仓库 [Security](https://github.com/HashtoAsh/hufu/security) → [Report a vulnerability](https://github.com/HashtoAsh/hufu/security/advisories/new)
-2. **邮件**：发送至 lianglike6@126.com，标题注明 `[SECURITY安全漏洞]`
+2. **邮件**：发送至 lianglike6@126.com，标题注明 `[SECURITY]`
 
 ### 报告内容建议
 

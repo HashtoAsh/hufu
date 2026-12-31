@@ -1,6 +1,6 @@
 //! 母端核心库集成测试：密钥初始化 → 解锁 → 签发 → 验证 → 查重拦截。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use license_master::{MasterConfig, MasterError, MasterService};
 
@@ -19,9 +19,9 @@ fn temp_dir(tag: &str) -> PathBuf {
     p
 }
 
-fn service(dir: &PathBuf) -> MasterService {
+fn service(dir: &Path) -> MasterService {
     MasterService::new(MasterConfig {
-        keys_dir: dir.clone(),
+        keys_dir: dir.to_path_buf(),
         audit_path: dir.join("audit.jsonl"),
         kid: "key_001".into(),
     })
@@ -117,8 +117,8 @@ fn missing_board_dimension_rejected() {
     let svc = service(&dir);
     svc.init_keys("master-pass").unwrap();
 
-    // 主板维度缺失 → 拒绝
-    for mid in [":", ":e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c"] {
+    // 主板维度缺失 → 拒绝（注意磁盘哈希使用合法的 32 位 hex，确保命中主板维度非空拦截）
+    for mid in [":", ":e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"] {
         let err = svc.issue("software_a", mid, 0, false).unwrap_err();
         assert!(
             matches!(err, MasterError::InvalidInput(_)),

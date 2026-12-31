@@ -47,20 +47,20 @@
 
 ### 3.1 [Fixed] State file encryption key hardcoded
 
-- **Location**: [state_key.rs](file:///d:/CODE%20PROG/software_code/crates/verify/src/state_key.rs) (newly added derivation module)
-- **Original issue**: The nonce pool and state file were encrypted with a **fixed compile-time key** (original `POOL_KEY` in [replay.rs](file:///d:/CODE%20PROG/software_code/crates/verify/src/replay.rs), original `STATE_KEY` in [state.rs](file:///d:/CODE%20PROG/software_code/crates/verify/src/state.rs)). An attacker who obtains the source code could directly decrypt/forge the state file, drain the nonce pool to replay activation codes, or erase the rollback-prevention records.
+- **Location**: [state_key.rs](../../crates/verify/src/state_key.rs) (derivation module)
+- **Original issue**: The nonce pool and state file were encrypted with a **fixed compile-time key** (original `POOL_KEY` in [replay.rs](../../crates/verify/src/replay.rs), original `STATE_KEY` in [state.rs](../../crates/verify/src/state.rs)). An attacker who obtains the source code could directly decrypt/forge the state file, drain the nonce pool to replay activation codes, or erase the rollback-prevention records.
 - **Fix (Option 1: device identity derivation)**:
-  1. Key = KDF(compile-time embedded build seed `LIC_STATE_SEED` + device identity MachineGuid)
-  2. Device identity: Windows reads the registry `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`; Linux reads `/etc/machine-id`
+  1. Key = KDF(compile-time embedded build seed `LIC_STATE_SEED` + device identity MachineGuid / machine-id / IOPlatformUUID)
+  2. Device identity: Windows reads the registry `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`; Linux reads `/etc/machine-id`; macOS reads `IOPlatformUUID`
   3. Each machine gets a different key, so a source/binary leak no longer directly equals decryptable state files
 - **Smooth migration**: The old fixed key is kept as `legacy_state_key()`; on decryption failure it automatically falls back and migrates, and the first persistence rewrites with the new key
-- **Verification**: lic-verify unit tests 10/10 (including key stability + migration tests) + e2e 4/4 + master side 6/6 all passed (2026-08-29)
-- **Build requirements**: production builds must set `LIC_STATE_SEED` (64-character hex)
+- **Verification**: Full workspace unit, FFI concurrency, and end-to-end regression tests pass
+- **Build requirements**: production builds must set `LIC_STATE_SEED` (64-character hex) and `LIC_EMBED_PUBLIC_KEYS`
 
 ### 3.2 [Low] State file can be deleted and reset
 
-- **Location**: [globals.rs](file:///d:/CODE%20PROG/software_code/crates/ffi/src/globals.rs#L55-L69) default state directory `%PROGRAMDATA%\license_verify`
-- **Issue**: Deleting `state.bin`/`nonce_pool.bin` resets replay and rollback prevention (signature verification still works). The documentation acknowledges this design tradeoff.
+- **Location**: [config.rs](../../crates/verify/src/config.rs) default state directory `%PROGRAMDATA%\license_verify`
+- **Issue**: Deleting `state.bin`/`nonce_pool.bin` resets replay and rollback prevention (signature verification still works); rolling `state.bin` back to an older snapshot at runtime is caught by the monotonic counter check. The documentation acknowledges this design tradeoff.
 - **Mitigation**: Relies on an "honest-user" model (keeps honest users honest rather than stopping determined attackers); for high-value scenarios, a server-side secondary check is recommended. Tightening state directory permissions can raise the cost of an attack.
 
 ### 3.3 [Low] Local verification can be bypassed by patching
@@ -70,7 +70,7 @@
 
 ### 3.4 [Low] Nonce pool LRU cap of 1024
 
-- **Location**: [replay.rs](file:///d:/CODE%20PROG/software_code/crates/verify/src/replay.rs#L10)
+- **Location**: [replay.rs](../../crates/verify/src/replay.rs)
 - **Issue**: Once more than 1024 entries exist, the oldest nonce is evicted; in extreme cases an old activation code could be replayed (requiring 1024 real activations).
 - **Impact**: Actual risk is extremely low; can keep as-is or raise the cap.
 
@@ -80,12 +80,13 @@
 
 - [x] Modern cryptographic algorithms and parameters (Ed25519 / AES-256-GCM with 12-byte nonce + 16-byte tag / Argon2id with OWASP parameters)
 - [x] Signature covers all business fields to prevent field tampering
-- [x] Private key stored only on the master side; the client is only given the public key (env/embedded dual channel)
-- [x] Master-side passphrase not hardcoded (environment variable), protected in memory with Zeroizing
+- [x] Private key stored only on the master side; clients embed public keys at compile time (`LIC_EMBED_PUBLIC_KEYS`)
+- [x] Anti-rollback enforces monotonic timestamp high-water mark (`max(last_verified, now)`), on-disk monotonic counter rollback verification, and atomic file persistence
+- [x] Master-side passphrase not hardcoded (environment variable), protected in memory with `Zeroizing` across all return paths
 - [x] Master-side signing audit log + duplicate-signing interception
-- [x] FFI thread safety (TLS error buffer + Mutex-guarded state)
+- [x] FFI thread safety (TLS error buffer + lock-free hardware collection + Mutex-serialized state + `catch_unwind` FFI boundary guard)
 - [x] Release configuration strip / LTO / codegen-units=1
-- [x] Pure-Rust memory safety, no unsafe C code
+- [x] Pure-Rust memory safety, zero unsafe C dependencies
 
 ---
 

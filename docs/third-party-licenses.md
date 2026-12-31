@@ -105,4 +105,16 @@ ICU4X 系列（icu_collections、icu_locale_core、icu_normalizer、icu_properti
 
 ---
 
-*为虎符（Hufu）v1.1.0 生成 — 最后更新：2026*
+## 多语言接入示例依赖（仅 `examples/` 目录，不随核心库分发）
+
+仓库 `examples/` 目录中的多语言示例仅通过公开 API 演示 C ABI 调用，不包含第三方库源码：
+
+| 示例目录 | 第三方依赖 | 许可证 | 说明 |
+|----------|-----------|--------|------|
+| `examples/nodejs` | `koffi` | MPL-2.0 | Node.js 原生 FFI 加载器（使用者执行 `npm install` 自行获取） |
+| `examples/java` | `net.java.dev.jna:jna` | Apache-2.0 / LGPL-2.1+ 双许可 | Java Native Access（本项目示例按 Apache-2.0 条款调用） |
+| `examples/csharp` / `python` / `go` / `delphi` | 标准库内置 FFI | — | 无额外第三方运行时依赖 |
+
+---
+
+*为虎符（Hufu）v1.2.1 更新 — 最后更新：2026*

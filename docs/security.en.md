@@ -6,7 +6,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.1.x   | ✅ |
+| 1.2.x   | ✅ |
+| 1.1.x   | ⚠️ Critical security fixes only (upgrade to 1.2.x recommended) |
 | 1.0.x   | ⚠️ Security fixes backported until end of 2026 |
 | < 1.0   | ❌ |
 
@@ -17,7 +18,7 @@
 If you discover a security vulnerability, please report it privately via:
 
 1. **GitHub Security Advisories** (recommended): Go to [Security](https://github.com/HashtoAsh/hufu/security) → [Report a vulnerability](https://github.com/HashtoAsh/hufu/security/advisories/new)
-2. **Email**: Send to lianglike6@126.com with subject `[SECURITY安全漏洞]`
+2. **Email**: Send to lianglike6@126.com with subject `[SECURITY]`
 
 ### Suggested Report Content
 

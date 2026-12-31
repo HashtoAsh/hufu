@@ -1,9 +1,10 @@
 [package]
 name = "license-master"
-version = "1.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "母端集中式签发正式代码（CLI）：密钥管理 + 集中签发 + 审计日志"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
 lic-crypto = { path = "../../crates/crypto" }

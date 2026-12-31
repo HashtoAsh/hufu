@@ -56,16 +56,22 @@
 
 ### 1.2 C ABI 接口
 
-验证库导出 4 个 C 函数（`extern "C"`，C 调用约定）：
+验证库导出 6 个 C 函数（`extern "C"`，C 调用约定）：
 
 ```c
-// 生成当前机器的机器码（64 字符 hex 字符串）
+// 生成当前机器的 64 字符 hex 全码（仅展示/核对）
 int GenerateMachineCode(char* out_buffer, int buffer_size);
 
-// 验证激活码（machine_code 传 NULL，库内部自动采集）
+// 生成当前机器的紧凑机器码（board_hash:disk_hash，供母端签发使用，推荐优先调用）
+int GenerateMachineCodeEx(char* out_buffer, int buffer_size);
+
+// 验证激活码（幂等校验；machine_code 传 NULL 时库内部自动采集）
 int VerifyLicense(const char* license_key, const char* machine_code);
 
-// 从文件读取激活码并验证
+// 一次性激活（消费 nonce，重复激活返回 -4）
+int ActivateLicense(const char* license_key, const char* machine_code);
+
+// 从文件读取激活码并验证（文件缺失或空白返回 0）
 int VerifyLicenseFile(const char* file_path);
 
 // 获取最近一次错误的描述（线程本地）
@@ -317,30 +323,48 @@ extern "C" {
 package main
 
 import (
-    "fmt"
+    "runtime"
     "syscall"
     "unsafe"
 )
 
 var (
-    dll             = syscall.NewLazyDLL("license_verify.dll")
-    procVerify      = dll.NewProc("VerifyLicense")
+    dll            = syscall.NewLazyDLL("license_verify.dll")
+    procVerify     = dll.NewProc("VerifyLicense")
     // procGenMachine 绑定 GenerateMachineCodeEx（紧凑格式），输出可直接作母端 license-master issue --mid 参数
-    procGenMachine  = dll.NewProc("GenerateMachineCodeEx")
-    procLastError   = dll.NewProc("GetLastErrorMsg")
+    procGenMachine = dll.NewProc("GenerateMachineCodeEx")
+    procLastError  = dll.NewProc("GetLastErrorMsg")
 )
 
 func VerifyLicense(key string) int32 {
-    cKey, _ := syscall.UTF16PtrFromString(key)
+    // 注意：C ABI 接收 UTF-8/ASCII char*，必须用 BytePtrFromString（切勿误用 UTF16PtrFromString）
+    cKey, err := syscall.BytePtrFromString(key)
+    if err != nil {
+        return -100
+    }
     r, _, _ := procVerify.Call(uintptr(unsafe.Pointer(cKey)), 0)
+    runtime.KeepAlive(cKey)
     return int32(r)
 }
 
 // GenerateMachineCodeEx 生成紧凑机器码（board_hash:disk_hash），供用户提交给管理员签发，可直接作母端 license-master issue --mid 参数
 func GenerateMachineCodeEx() string {
     buf := make([]byte, 256)
-    n, _, _ := procGenMachine.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(256))
-    if n <= 0 { return "" }
+    r, _, _ := procGenMachine.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+    n := int32(r) // 必须转为有符号 int32 再判负（uintptr 为无符号）
+    if n <= 0 {
+        return ""
+    }
+    return string(buf[:n-1])
+}
+
+func GetLastErrorMsg() string {
+    buf := make([]byte, 512)
+    r, _, _ := procLastError.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+    n := int32(r)
+    if n <= 0 {
+        return ""
+    }
     return string(buf[:n-1])
 }
 ```
@@ -440,16 +464,16 @@ public class LicenseGuard {
 
 ### 5.6 Node.js
 
-Node.js 用 `koffi`（现代，无需编译）或 `ffi-napi` 动态加载：
+Node.js 用 `koffi`（现代，无需编译）动态加载：
 
 ```javascript
 const koffi = require('koffi');
 
 const lib = koffi.load('license_verify.dll');
 // GenerateMachineCodeEx 输出紧凑格式 board_hash:disk_hash，可直接作母端 license-master issue --mid 参数
-const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(char* buf, int size)');
+const GenerateMachineCodeEx = lib.func('int GenerateMachineCodeEx(uint8_t* outBuffer, int bufferSize)');
 const VerifyLicense = lib.func('int VerifyLicense(const char* key, const char* mcode)');
-const GetLastErrorMsg = lib.func('int GetLastErrorMsg(char* buf, int size)');
+const GetLastErrorMsg = lib.func('int GetLastErrorMsg(uint8_t* outBuffer, int bufferSize)');
 
 function isLicensed(key) {
   return VerifyLicense(key, null) === 1;
@@ -491,18 +515,28 @@ function machineCode() {
 | 项 | 说明 |
 |----|------|
 | `license_verify.dll` | 放在程序可执行文件同目录（动态链接时） |
-| 公钥配置 | 二选一：环境变量 `LIC_VERIFY_KEYS`，或编译期内嵌 `LIC_EMBED_PUBLIC_KEYS` |
+| 公钥配置 | **编译期内嵌** `LIC_EMBED_PUBLIC_KEYS`（运行时 `LIC_VERIFY_KEYS` 仅在 debug 生效） |
 | 状态目录 | 默认 `%PROGRAMDATA%\license_verify\`，可用 `LIC_VERIFY_STATE_DIR` 覆盖 |
+| 产品标识校验 | **编译期内嵌** `LIC_EMBED_APP_ID`（如 `yreg_warehouse`），为其它产品签发的激活码将被拒 |
 | 目录权限 | 状态目录需读写权限（存放防回滚计数器与 nonce 池） |
 | 激活码存储 | 程序自行保存（文件/注册表），首次激活成功后写入 |
 
 **公钥配置格式**：
 
 ```text
-LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
+LIC_EMBED_PUBLIC_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 ```
 
 > 公钥 hex 由生成器的「密钥管理」页显示。支持多 kid 共存（密钥轮换）。
+
+**产品标识校验**（建议设置）：
+
+```text
+LIC_EMBED_APP_ID=yreg_warehouse
+```
+
+设置后，验签通过时会额外比对激活码载荷的 `app` 字段；不一致则激活被拒（错误信息 `app mismatch`）。
+不设置则不校验。用于防止同一签发密钥下、为其它产品签发的激活码在本产品激活。
 
 ---
 
@@ -512,7 +546,7 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 主板更换导致。重新生成机器码提交给管理员重新签发。
 
 **Q2：验证返回 -2（签名无效）？**
-客户端公钥与签发激活码的私钥不匹配，或激活码被篡改。检查 `LIC_VERIFY_KEYS` 中的公钥 hex 与 kid 是否一致。
+客户端公钥与签发激活码的私钥不匹配，或激活码被篡改。检查构建时内嵌的 `LIC_EMBED_PUBLIC_KEYS` 公钥 hex 与 kid 是否一致。
 
 **Q3：验证返回 -4（重放）？**
 仅 `ActivateLicense`（一次性激活接口）返回。常规「每次启动验证」使用 `VerifyLicense`，同一激活码可重复验证通过，不会返回 -4。
@@ -521,7 +555,14 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 不会。磁盘权重 0.3，主板权重 0.7，只有换主板才触发重新激活（主板采集失败时 fail-closed 直接拒绝）。
 
 **Q5：如何隔离不同应用？**
-签发时指定 `app` 标识，激活码中的 `app` 参与签名，不同 app 的激活码无法互通。
+
+**首选**（多产品商用场景）：**每个产品用独立密钥对**——`license-master init --kid <产品kid> --dir <独立目录>`，
+该产品只内嵌自己那一把公钥。跨产品隔离是**密码学**层面的（别人的码签不过），与字符串无关。
+
+**辅助**：同时内嵌 `LIC_EMBED_APP_ID`，验签后比对载荷 `app` 字段，作为纵深防御。
+
+> ⚠️ **`app` 标识一经发布，永久不得更改。** 它被签名覆盖，改了等于作废该产品**所有已签发**的激活码。
+> 它是与产品显示名**解耦**的不透明标识——产品改中文名/英文名/品牌时，**不要**动这个字符串。
 
 **Q6：无网络环境可用吗？**
 可以。系统完全离线运行，验证库零运行时依赖。
@@ -533,11 +574,14 @@ LIC_VERIFY_KEYS=key_001=<64字符公钥hex>;key_002=<64字符公钥hex>
 1. **私钥绝不嵌入客户端**。客户端只内嵌公钥，私钥仅存于管理员的加密 `.lickey` 文件
 2. **激活码只在启动时验证一次**，不要高频调用（每次验证会写状态文件）
 3. **状态目录不可随意删除**，删除会破坏防回滚
-4. **生产环境建议编译期内嵌公钥**（`LIC_EMBED_PUBLIC_KEYS`），避免客户端被篡改环境变量
+4. **生产环境必须编译期内嵌公钥**（`LIC_EMBED_PUBLIC_KEYS`）——运行时环境变量可被本机任意用户注入，用它注册公钥等于没有信任根
 5. **验证结果不要完全信任客户端**。若涉及高价值功能，建议核心逻辑仍做服务端二次校验
 
 ---
 
 ## 附：Linux / macOS 说明
 
-> **2026-09-01 更新（fail-closed）**：非 Windows 平台硬件采集尚未实现，采集函数返回错误——**非 Windows 平台暂无法激活**（拒绝放行，而非跳过机器绑定）。若需跨平台接入，请先补充对应平台的硬件采集实现（Linux：`dmidecode`/`machine-id`；macOS：IOKit）。
+> **跨平台支持（零外部依赖，fail-closed）**：
+> - **Linux**：主板维度采集 `/sys/class/dmi/id/board_serial` → `product_uuid` → `dmidecode` → `/etc/machine-id`；磁盘维度采集 `/sys/block/*/device/serial`（跳过虚拟与可移动块设备）→ `lsblk`。
+> - **macOS**：主板维度通过 IOKit `ioreg` 采集 `IOPlatformExpertDevice`（`IOPlatformSerialNumber` → `IOPlatformUUID`）；磁盘维度通过 `ioreg` / `system_profiler` 采集物理磁盘序列号。
+> - 所有平台均遵循 **fail-closed** 原则：若无法获得有效主板/系统标识，采集函数直接返回错误并拒绝激活，绝不因空值放行。

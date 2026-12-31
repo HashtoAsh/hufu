@@ -51,7 +51,7 @@ fn repeated_verification_is_idempotent() {
     let state_dir = temp_dir("idem");
     let key = generate_keypair("key_001");
     let mut registry = PublicKeyRegistry::new();
-    registry.add("key_001", key.public.clone());
+    registry.add("key_001", key.public);
 
     let hw = HardwareCode {
         board: Some("board_hash".into()),
@@ -73,7 +73,7 @@ fn tampered_license_rejected() {
     let state_dir = temp_dir("tamper");
     let key = generate_keypair("key_002");
     let mut registry = PublicKeyRegistry::new();
-    registry.add("key_002", key.public.clone());
+    registry.add("key_002", key.public);
 
     let hw = HardwareCode {
         board: Some("b".into()),
@@ -202,7 +202,7 @@ fn fuzz_verify_no_panic() {
     let state_dir = temp_dir("fuzz");
     let kp = Keypair::generate();
     let mut registry = PublicKeyRegistry::new();
-    registry.add("key_001", kp.public.clone());
+    registry.add("key_001", kp.public);
     let mut verifier = Verifier::new(&state_dir, registry).unwrap();
     let hw = HardwareCode {
         board: Some("board".into()),
@@ -224,6 +224,8 @@ fn fuzz_verify_no_panic() {
     for _ in 0..10_000 {
         let cut = (rng.next() % (valid_bytes.len() as u64 + 1)) as usize;
         let mut mutated = valid_bytes[..cut].to_vec();
+        // 兼容 MSRV 1.74（is_multiple_of 于 1.87 稳定）
+        #[allow(clippy::manual_is_multiple_of)]
         if rng.next() % 3 == 0 {
             mutated.push(rng.charset(BASE64_CHARS));
         }

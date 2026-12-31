@@ -33,12 +33,15 @@ jobs:
         run: cargo fmt --check
 
       - name: Clippy 静态检查
-        run: cargo clippy -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p license-master -- -D warnings
+        run: cargo clippy -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master -- -D warnings
 
       - name: 单元与集成测试
-        run: cargo test -p lic-verify -p lic-e2e-tests -p license-master
+        run: cargo test -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master
 
-      - name: Release 构建
+      - name: Release 构建（仅构建验证，产物不作为正式版本分发）
+        env:
+          LIC_EMBED_PUBLIC_KEYS: key_001=0000000000000000000000000000000000000000000000000000000000000000
+          LIC_EMBED_APP_ID: ci_smoke_app
         run: cargo build --release -p lic-ffi -p license-master
 
   audit:

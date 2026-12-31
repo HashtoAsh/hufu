@@ -1,8 +1,8 @@
 //! 重放防护：nonce 池持久化（AES-256-GCM 加密）。
 
 use crate::error::VerifyError;
-use crate::state_key::{legacy_state_key, state_key};
-use lic_crypto::{decrypt, encrypt};
+use crate::state_key::{atomic_write, decrypt_state_blob, state_key};
+use lic_crypto::encrypt;
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
@@ -25,9 +25,8 @@ impl ReplayGuard {
         let path = dir.join(POOL_FILE);
         let pool = if path.exists() {
             let blob = fs::read(&path)?;
-            let plaintext = decrypt_state(&blob)
-                .map_err(|_| VerifyError::StateCorrupt("nonce pool decrypt failed".into()))?
-                .0;
+            let plaintext = decrypt_state_blob(&blob)
+                .map_err(|_| VerifyError::StateCorrupt("nonce pool decrypt failed".into()))?;
             let json = String::from_utf8(plaintext)
                 .map_err(|_| VerifyError::StateCorrupt("nonce pool invalid utf8".into()))?;
             serde_json::from_str::<VecDeque<String>>(&json)
@@ -64,20 +63,7 @@ impl ReplayGuard {
             .map_err(|_| VerifyError::StateCorrupt("nonce pool serialize".into()))?;
         let blob = encrypt(&state_key(), json.as_bytes())
             .map_err(|_| VerifyError::StateCorrupt("nonce pool encrypt".into()))?;
-        let path = self.dir.join(POOL_FILE);
-        fs::write(&path, blob)?;
+        atomic_write(&self.dir, POOL_FILE, &blob)?;
         Ok(())
-    }
-}
-
-/// 解密状态数据：优先新密钥，失败回退旧密钥（迁移）。
-/// 返回 (明文, 是否经旧密钥迁移)。
-fn decrypt_state(blob: &[u8]) -> Result<(Vec<u8>, bool), lic_crypto::DecryptionError> {
-    match decrypt(&state_key(), blob) {
-        Ok(pt) => Ok((pt, false)),
-        Err(_) => {
-            let pt = decrypt(&legacy_state_key(), blob)?;
-            Ok((pt, true))
-        }
     }
 }

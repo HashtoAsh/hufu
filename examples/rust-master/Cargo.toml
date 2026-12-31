@@ -1,6 +1,6 @@
 [package]
 name = "rust-master"
-version = "1.1.0"
+version = "1.2.1"
 edition = "2021"
 description = "母端集中式签发示例：加载私钥 -> 解析机器码 -> 签发激活码 -> 验证"
 publish = false

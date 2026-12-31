@@ -1,10 +1,15 @@
 // 激活码生成器前端逻辑
 // 通过 Tauri invoke 调用 Rust 后端命令
 
-const { invoke } = window.__TAURI__.core;
-const { open: openDialog, save: saveDialog } = window.__TAURI__.dialog;
-const { writeTextFile, readTextFile } = window.__TAURI__.fs;
-const clipboard = window.__TAURI__.clipboard || { writeText: async (t) => navigator.clipboard.writeText(t) };
+const tauriGlobal = window.__TAURI__ || {};
+const invoke = tauriGlobal.core ? tauriGlobal.core.invoke : async () => { throw new Error('Tauri runtime unavailable'); };
+const { open: openDialog, save: saveDialog } = tauriGlobal.dialog || {};
+const { writeTextFile } = tauriGlobal.fs || {};
+// Tauri v2 clipboard-manager 插件挂载在 window.__TAURI__.clipboardManager
+const clipboard =
+  tauriGlobal.clipboardManager ||
+  tauriGlobal.clipboard ||
+  { writeText: async (t) => navigator.clipboard.writeText(t) };
 
 // 当前已加载的密钥信息（前端缓存，私钥不离开后端）
 let currentKey = null; // { kid, publicKeyHex }
@@ -46,7 +51,10 @@ document.querySelectorAll('.nav-item[data-page]').forEach((btn) => {
     btn.classList.add('active');
     const page = btn.dataset.page;
     document.querySelectorAll('.page').forEach((p) => {
-      p.classList.toggle('active', p.id === 'page-' + page);
+      const isTarget = p.id === 'page-' + page;
+      // 同步切换 class 与 hidden 属性，避免 HTML [hidden] 默认样式遮蔽激活标签页
+      p.classList.toggle('active', isTarget);
+      p.hidden = !isTarget;
     });
   });
 });
@@ -65,10 +73,10 @@ applyTheme(false);
 /* ========== 窗口控制 ========== */
 
 document.getElementById('btn-min').addEventListener('click', async () => {
-  await window.__TAURI__.window.getCurrentWindow().minimize();
+  await tauriGlobal.window.getCurrentWindow().minimize();
 });
 document.getElementById('btn-close').addEventListener('click', async () => {
-  await window.__TAURI__.window.getCurrentWindow().close();
+  await tauriGlobal.window.getCurrentWindow().close();
 });
 
 /* ========== 密钥管理：生成 ========== */
@@ -77,10 +85,10 @@ document.getElementById('btn-generate').addEventListener('click', async () => {
   const kid = document.getElementById('gen-kid').value.trim();
   const pass = document.getElementById('gen-pass').value;
   if (!kid) return showInfo('请填写密钥标识 kid', true);
+  if (/[=;\s]/.test(kid)) return showInfo('kid 不能包含空格、"=" 或 ";"', true);
   if (pass.length < 8) return showInfo('口令至少 8 位', true);
 
   try {
-    // 生成密钥对并保存加密私钥文件
     const savePath = await saveDialog({
       defaultPath: `${kid}.lickey`,
       filters: [{ name: 'License Key', extensions: ['lickey'] }],
@@ -89,6 +97,7 @@ document.getElementById('btn-generate').addEventListener('click', async () => {
 
     const result = await invoke('generate_and_save_keypair', { kid, password: pass, path: savePath });
     currentKey = { kid: result.kid, publicKeyHex: result.public_key_hex };
+    document.getElementById('gen-pass').value = '';
     updateKeyStatus();
     showInfo(`密钥对已生成，私钥文件已保存到 ${savePath}`);
   } catch (e) {
@@ -115,6 +124,7 @@ document.getElementById('btn-import').addEventListener('click', async () => {
   try {
     const result = await invoke('load_keypair', { path, password: pass });
     currentKey = { kid: result.kid, publicKeyHex: result.public_key_hex };
+    document.getElementById('imp-pass').value = '';
     updateKeyStatus();
     showInfo(`已导入密钥 ${result.kid}`);
   } catch (e) {
@@ -134,7 +144,25 @@ document.getElementById('btn-copy-pubkey').addEventListener('click', () => {
   if (currentKey) copyText(currentKey.publicKeyHex);
 });
 
+const btnCopyEmbed = document.getElementById('btn-copy-embed');
+if (btnCopyEmbed) {
+  btnCopyEmbed.addEventListener('click', () => {
+    if (currentKey) copyText(`${currentKey.kid}=${currentKey.publicKeyHex}`);
+  });
+}
+
 /* ========== 签发激活码 ========== */
+
+// 默认将日期选择器的最小可选日期设为今天
+(function initMinDate() {
+  const expInput = document.getElementById('issue-exp');
+  if (!expInput) return;
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  expInput.min = `${yyyy}-${mm}-${dd}`;
+})();
 
 document.getElementById('btn-issue').addEventListener('click', async () => {
   if (!currentKey) return showInfo('请先生成或导入密钥', true);
@@ -148,6 +176,9 @@ document.getElementById('btn-issue').addEventListener('click', async () => {
   if (!never && !expDate) return showInfo('请选择过期日期或勾选永不过期', true);
 
   const exp = never ? 0 : Math.floor(new Date(expDate + 'T23:59:59').getTime() / 1000);
+  if (!never && (Number.isNaN(exp) || exp * 1000 < Date.now())) {
+    return showInfo('过期日期不能早于当前时间', true);
+  }
 
   try {
     const license = await invoke('issue_license', {
@@ -209,7 +240,6 @@ document.getElementById('btn-verify').addEventListener('click', async () => {
   if (!input) return showInfo('请输入激活码', true);
   try {
     const result = await invoke('test_verify', { licenseKey: input });
-    const banner = document.getElementById('verify-result');
     if (result.ok) {
       showResult('verify-result', `验证通过 — app: ${result.app}`, 'success');
     } else {

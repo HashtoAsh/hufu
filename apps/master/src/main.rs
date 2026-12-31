@@ -199,15 +199,21 @@ fn resolve_password() -> Result<Zeroizing<String>, MasterError> {
     }
 }
 
-/// 过期策略：--exp > --days > --never，必须显式指定其一；
-/// `--exp` 为过去时间会被拒绝（修复评审 FUN-05）。
+/// 过期策略：--exp / --days / --never 三选一（互斥）；
+/// `--exp` 为过去时间或 `--days 0` 会被拒绝（修复评审 FUN-05）。
 fn resolve_exp(exp: Option<u64>, never: bool, days: Option<u64>) -> Result<u64, MasterError> {
+    let chosen = usize::from(exp.is_some()) + usize::from(days.is_some()) + usize::from(never);
+    if chosen > 1 {
+        return Err(MasterError::InvalidInput(
+            "过期策略冲突：--exp / --days / --never 只能三选一".into(),
+        ));
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|n| n.as_secs())
         .unwrap_or(0);
     match (exp, days, never) {
-        (Some(e), _, _) => {
+        (Some(e), None, false) => {
             if e != 0 && e < now {
                 return Err(MasterError::InvalidInput(format!(
                     "--exp 为过去时间（{e} < 当前 {now}），无法签发已过期激活码"
@@ -215,14 +221,19 @@ fn resolve_exp(exp: Option<u64>, never: bool, days: Option<u64>) -> Result<u64, 
             }
             Ok(e)
         }
-        (None, Some(d), _) => {
+        (None, Some(d), false) => {
+            if d == 0 {
+                return Err(MasterError::InvalidInput(
+                    "--days 必须大于 0（若需永不过期请使用 --never）".into(),
+                ));
+            }
             // 溢出保护：天数过大时 checked_add 拒绝（release 下不静默回绕）
             d.checked_mul(86_400)
                 .and_then(|secs| now.checked_add(secs))
                 .ok_or_else(|| MasterError::InvalidInput("过期天数过大（溢出）".into()))
         }
         (None, None, true) => Ok(0),
-        (None, None, false) => Err(MasterError::InvalidInput(
+        _ => Err(MasterError::InvalidInput(
             "请指定过期策略：--exp <unix秒> / --days <天数> / --never".into(),
         )),
     }
