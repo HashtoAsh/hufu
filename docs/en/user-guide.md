@@ -3,7 +3,7 @@
 > **中文版**: [使用说明](../使用说明.md)
 
 > **Intended readers**: software administrators, software end users
-> **Version**: v1.1
+> **Version**: v1.2.1
 
 This document explains how to **issue** and **use** license keys; it does not cover technical development details (for developer integration, please refer to the *Integration Wiki*).
 
@@ -78,11 +78,11 @@ Double-click to run `license-generator.exe`. The UI is in Windows 10 style with 
 
 1. Go to the **Key Management** page
 2. Under **Generate New Key Pair**, fill in:
-   - **Key Identifier (kid)**: give the key a name, e.g. `key_001`
+   - **Key Identifier (kid)**: give the key a name, e.g. `key_001` (must be non-empty, without whitespace/control chars, and cannot contain `=`, `;`, `/`, `\`, `:`, `..`, or start with `.`)
    - **Encryption passphrase**: at least 8 characters, used to encrypt the private key file (be sure to remember it)
 3. Click **Generate and Export Private Key File**
 4. Choose a save location; you get a `.lickey` private key file (**back it up carefully**)
-5. At the bottom of the page, **Current Key** shows the public key in hex, used for the verification configuration on the software side
+5. At the bottom of the page, **Current Key** shows the public key hex and provides a one-click copy button for the `kid=hex` format used to embed trusted keys via `LIC_EMBED_PUBLIC_KEYS` at release build time
 
 ### 3.3 Importing an Existing Key
 
@@ -98,9 +98,9 @@ If you have generated a key before, or have switched computers:
 
 1. Go to the **Issue License Key** page
 2. Fill in the issuing information:
-   - **Application Identifier (app)**: the software name identifier, e.g. `software_a` (used to distinguish different software)
-   - **Machine Hardware Code (mid)**: the machine code submitted by the user, in `board:disk` format (e.g. `abc123...:def456...`)
-   - **Expiration date**: choose the license key's expiration date, or tick **Never expires**
+   - **Application Identifier (app)**: the software identifier, e.g. `software_a` (distinguishes different products; **must never be changed once released**, or all previously issued keys for that product will be invalidated)
+   - **Machine Hardware Code (mid)**: the compact machine code submitted by the user, in `board_hash:disk_hash` format (32 hex chars each, e.g. `abc123...:def456...`; the motherboard dimension must be present or issuance is rejected fail-closed)
+   - **Expiration date**: choose the license key's expiration date (past dates are rejected), or tick **Never expires**
 3. Click **Issue License Key**
 4. The **License Key** text box below generates a string of characters; click **Copy License Key** or **Save to File**
 5. Send the license key to the user

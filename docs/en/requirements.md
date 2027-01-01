@@ -2,10 +2,10 @@
 
 > **中文版**: [需求](../需求.md)
 
-> **Version**: v1.1
-> **Date**: 2026-08-26
-> **Status**: Requirements confirmed
-> **Revision notes**: Based on v1.0, corrected the technology stack and cryptographic scheme, eliminated contradictions with the non-functional requirements, and raised security to the 2026 standard level
+> **Version**: v1.2.1
+> **Date**: 2026-08-26 (synced for v1.2.1: 2027-01-01)
+> **Status**: Implemented & verified
+> **Revision notes**: Based on v1.0, corrected the technology stack and cryptographic scheme; updated in v1.2.1 with the complete C ABI list, compile-time embedded trust-root boundary, and zero-dependency cross-platform hardware collection details
 
 ---
 
@@ -111,7 +111,7 @@ All checks pass → a local activation record is written (including an anti-roll
 | **Standalone desktop application** | The target software is a local client, not a Web/cloud service |
 | **One machine one key** | Advanced features such as concurrency-count control, online revocation, and floating licensing are not pursued |
 | **Manual authorization** | License keys are generated and issued manually by the administrator; an automated authorization platform is not considered for now |
-| **Cross-platform** | Windows is prioritized; Linux/macOS serve as future extensions |
+| **Cross-platform** | Zero-dependency native hardware-code collection and unified source builds implemented for Windows, Linux, and macOS |
 | **Single-algorithm principle** | Ed25519 is used uniformly for asymmetric signing; no multiple selectable algorithms are provided, reducing implementation and testing complexity |
 
 ---
@@ -132,17 +132,25 @@ All checks pass → a local activation record is written (including an anti-roll
 ### 7.1 C ABI Interface
 
 ```c
-// Generate the machine code of the current machine (for submission by the user)
-// outBuffer: output buffer  |  bufferSize: buffer size
-// Returns: the actual number of bytes written, or -1 on failure
+// Generate the 64-char display machine code of the current machine
+// outBuffer: output buffer  |  bufferSize: buffer size (including '\0')
+// Returns: actual bytes written (including '\0'), or -1 on failure
 int GenerateMachineCode(char* outBuffer, int bufferSize);
 
-// Verify whether the license key is valid
-// licenseKey: the license key string  |  machineCode: the current machine code
-// Returns: 1=passed, 0=not activated, -1=machine mismatch, -2=invalid signature, -3=expired, -4=replay detected
+// Generate the compact machine code (board_hash:disk_hash) for submission to Master / Generator
+// Returns: actual bytes written (including '\0'), or -1 on failure
+int GenerateMachineCodeEx(char* outBuffer, int bufferSize);
+
+// Idempotently verify whether the license key is valid (does not consume nonce; for startup checks)
+// licenseKey: license key string  |  machineCode: current machine code (may be NULL to collect internally)
+// Returns: 1=passed, 0=not activated, -1=machine mismatch, -2=invalid signature, -3=expired, -5=state error, -100=other error
 int VerifyLicense(const char* licenseKey, const char* machineCode);
 
-// Load a license key from a file and verify it
+// One-time activation: consumes nonce on success; repeated activation returns -4 (replay detected)
+// Returns: 1=passed, 0=not activated, -1=machine mismatch, -2=invalid signature, -3=expired, -4=replay detected, -5=state error, -100=other error
+int ActivateLicense(const char* licenseKey, const char* machineCode);
+
+// Load a license key from a file and verify it (missing or empty file returns 0)
 // filePath: path to the license key file
 // Return value: same as VerifyLicense
 int VerifyLicenseFile(const char* filePath);
@@ -184,7 +192,7 @@ Example: `AX1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q7R8S9T0U1V2W3X4Y4Z5`
 | Symmetric encryption | **AES-256-GCM** (`aes-gcm` crate) | Used for encrypting the private key file and the local activation record |
 | Passphrase derivation | **Argon2id** (`argon2` crate) | PHC 2015 winning algorithm; resistant to GPU/ASIC brute-force cracking |
 | Hardware-code hashing | **SHA-256** (`sha2` crate) | Normalizes the hardware code and outputs a fixed length |
-| Hardware-code collection | Windows: WMI / Linux: `dmidecode` + `/sys` / macOS: IOKit | Motherboard + disk dimensions, uniformly abstracted through crates such as `machine-uid` |
+| Hardware-code collection | Windows: WMI / Linux: `/sys` + `dmidecode` + `lsblk` / macOS: IOKit `ioreg` + `system_profiler` | Motherboard + disk dimensions, zero-dependency OS-native implementation, fail-closed |
 | Interface standard | **C ABI** (`extern "C"` + `#[no_mangle]`) | The de facto standard for cross-language invocation |
 | License key format | **Compact JSON + Base64** | Human-readable internal structure; a single line is convenient for transmission |
 | Generator GUI | **Tauri 2.x** (Rust backend + Web frontend) | Cross-platform, installer ~5 MB, reuses the Rust cryptographic code |
