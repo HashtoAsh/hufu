@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  check-test-build:
+    name: Format, Clippy, Test & Build
+    runs-on: ubuntu-latest
+    env:
+      # 演示构建种子（仅用于 CI 构建验证，正式发布请使用 GitHub Secret 注入）
+      LIC_STATE_SEED: 0000000000000000000000000000000000000000000000000000000000000000
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: clippy, rustfmt
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy check
+        run: cargo clippy -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master --all-targets -- -D warnings
+
+      - name: Unit & integration tests
+        run: cargo test -p lic-crypto -p lic-hwinfo -p lic-license -p lic-verify -p lic-generator-core -p lic-ffi -p lic-e2e-tests -p license-master
+
+      - name: Release build (smoke check only)
+        env:
+          LIC_EMBED_PUBLIC_KEYS: key_001=0000000000000000000000000000000000000000000000000000000000000000
+          LIC_EMBED_APP_ID: ci_smoke_app
+        run: cargo build --release -p lic-ffi -p license-master

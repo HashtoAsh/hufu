@@ -17,7 +17,7 @@ allow = [
     "BSL-1.0",                          # Boost Software License
     "OpenSSL",                          # OpenSSL 许可证（部分加密库）
 
-    # MPL-2.0 / LGPL-2.1+ 需要在 THIRD-PARTY-LICENSES.md 中声明
+    # MPL-2.0 / LGPL-2.1+ 需要在 docs/third-party-licenses.md 中声明
     "MPL-2.0",                          # cfb, wl-clipboard-rs
     "LGPL-2.1-only",                    # GTK/GLib 生态（Linux 构建）
     "LGPL-2.1-or-later",                # GTK/GLib 生态（Linux 构建）
@@ -25,15 +25,8 @@ allow = [
     "LGPL-3.0-or-later",                # libappindicator（部分版本）
 ]
 
-# 严格模式：未列出的许可证视为违规
-unlicensed = "deny"
-
-# 当发现未明确允许的许可证时的行为
-# "warn" = 警告但不阻断；"deny" = 阻断 CI
-unknown-licenses = "warn"
-
 # 例外列表：特定 crate 的许可证豁免
-# 格式: { name = "crate-name", version = "1.0", allow = ["License"] }
+# 格式: { name = "crate-name", allow = ["License"] }
 exceptions = [
     # libdbus-sys 底层 C 库有 GPL 双许可选项，但 Rust 绑定为 Apache-2.0
     { name = "libdbus-sys", allow = ["Apache-2.0"] },
@@ -51,11 +44,9 @@ deny = []
 multiple-versions = "warn"
 
 [advisories]
-# 安全漏洞数据库
-vulnerability = "deny"
-unmaintained = "warn"
+# 安全漏洞数据库（cargo-deny v2 默认拒绝已知漏洞）
+unmaintained = "workspace"
 yanked = "warn"
-notice = "warn"
 
 [sources]
 # 仅允许 crates.io 作为依赖源
