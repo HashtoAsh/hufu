@@ -3,9 +3,9 @@
 # 用法: cargo deny check licenses
 
 [licenses]
-# 允许的许可证列表（与项目 MIT 许可兼容）
+# 允许的依赖许可证列表（项目自身采用 MITNC-1.1，依赖保持宽松开源或已声明弱 Copyleft）
 allow = [
-    "MIT",                              # 主要许可证
+    "MIT",                              # 主要依赖许可证
     "Apache-2.0",                       # 双许可伙伴
     "BSD-2-Clause",                     # BSD 系列
     "BSD-3-Clause",                     # ed25519-dalek（已选 MIT）
