@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 演示构建种子（仅用于 CI 构建验证，正式发布请使用 GitHub Secret 注入）
-      LIC_STATE_SEED: 0000000000000000000000000000000000000000000000000000000000000000
+      LIC_STATE_SEED: '0000000000000000000000000000000000000000000000000000000000000000'
     steps:
       - uses: actions/checkout@v4
 

@@ -7,6 +7,7 @@
 allow = [
     "MIT",                              # 主要依赖许可证
     "Apache-2.0",                       # 双许可伙伴
+    "Apache-2.0 WITH LLVM-exception",   # target-lexicon
     "BSD-2-Clause",                     # BSD 系列
     "BSD-3-Clause",                     # ed25519-dalek（已选 MIT）
     "ISC",                              # 部分网络库
@@ -16,6 +17,7 @@ allow = [
     "0BSD",                             # 零条款 BSD
     "BSL-1.0",                          # Boost Software License
     "OpenSSL",                          # OpenSSL 许可证（部分加密库）
+    "LicenseRef-MITNC-1.1",             # 本项目自身许可（MIT + No Capture）
 
     # MPL-2.0 / LGPL-2.1+ 需要在 docs/third-party-licenses.md 中声明
     "MPL-2.0",                          # cfb, wl-clipboard-rs
@@ -35,6 +37,47 @@ exceptions = [
 [licenses.private]
 # 忽略私有仓库的依赖（如果有）
 ignore = true
+
+# 本项目 workspace crate 使用自定义 MITNC-1.1（SPDX: LicenseRef-MITNC-1.1）
+[[licenses.clarify]]
+name = "lic-crypto"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "lic-ffi"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "lic-generator-core"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "lic-hwinfo"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "lic-license"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "lic-verify"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "license-generator"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../../LICENSE", hash = 0xc62c7b66 }]
+
+[[licenses.clarify]]
+name = "license-master"
+expression = "LicenseRef-MITNC-1.1"
+license-files = [{ path = "../../LICENSE", hash = 0xc62c7b66 }]
 
 [bans]
 # 禁止使用的 crate

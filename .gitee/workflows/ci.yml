@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 生产构建种子（演示值，正式环境请改为 CI Secret 注入）
-      LIC_STATE_SEED: 0000000000000000000000000000000000000000000000000000000000000000
+      LIC_STATE_SEED: '0000000000000000000000000000000000000000000000000000000000000000'
     steps:
       - uses: actions/checkout@v4
 
